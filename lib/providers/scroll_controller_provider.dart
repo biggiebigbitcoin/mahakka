@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:mahakka/widgets/add/language_selector_widget.dart';
 
 class FeedScrollController extends StateNotifier<ScrollController?> {

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 
 // State providers for each media type
 final imgurUrlProvider = StateProvider<String>((ref) => '');

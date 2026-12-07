@@ -3,6 +3,7 @@ import 'dart:convert'; // ADD THIS IMPORT
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:mahakka/utils/snackbar.dart';
 
 import '../main.dart';

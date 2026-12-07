@@ -1,6 +1,7 @@
 // providers/avatar_refresh_coordinator.dart
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 
 final avatarRefreshStateProvider = StateNotifierProvider<AvatarRefreshNotifier, Map<String, bool>>((ref) {
   return AvatarRefreshNotifier();

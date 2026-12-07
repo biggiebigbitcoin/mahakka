@@ -1,5 +1,6 @@
 // lib/provider/user_provider.dart
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:mahakka/memo/model/memo_model_user.dart';
 import 'package:mahakka/repositories/creator_repository.dart';
 import 'package:mahakka/resources/auth_method.dart';

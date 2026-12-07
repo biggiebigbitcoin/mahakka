@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:mahakka/memo/isar/isar_shared_preferences.dart';
 import 'package:mahakka/provider/user_provider.dart';
 import 'package:mahakka/providers/token_limits_provider.dart';

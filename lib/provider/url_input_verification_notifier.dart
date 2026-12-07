@@ -1,5 +1,6 @@
 // url_input_verification_notifier.dart
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
 import '../../memo/base/memo_verifier.dart';

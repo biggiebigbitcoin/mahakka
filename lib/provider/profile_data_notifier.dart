@@ -68,7 +68,7 @@ class ProfileDataNotifier extends AsyncNotifier<ProfileData> {
       _print("ℹ️ PDN: Same profile and subscription active, keeping existing posts");
     }
 
-    return state.valueOrNull ?? ProfileData.empty();
+    return state.value ?? ProfileData.empty();
   }
 
   void _setupCreatorSubscription(String profileId) {

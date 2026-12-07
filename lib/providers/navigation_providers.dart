@@ -1,6 +1,7 @@
 // lib/provider/navigation_providers.dart
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:mahakka/utils/snackbar.dart';
 import 'package:mahakka/widgets/add/language_selector_widget.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
