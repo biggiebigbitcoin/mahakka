@@ -6,7 +6,7 @@ plugins {
     // START: FlutterFire Configuration
     id("com.google.gms.google-services")
     // END: FlutterFire Configuration
-    id("kotlin-android")
+    // NOTE: kotlin-android plugin removed — AGP 9 has built-in Kotlin support
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -28,7 +28,7 @@ if (keystorePropertiesFile.exists()) {
 val flutterCompileSdkVersion = 36
 val flutterMinSdkVersion = 27
 val flutterTargetSdkVersion = 36
-val flutterNdkVersion = "27.0.12077973"
+val flutterNdkVersion = "28.2.13676358"
 val flutterVersionCode = 19842111
 val flutterVersionName = "4.5.27-BCH"
 
@@ -42,9 +42,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_11.toString()
-    }
+    // NOTE: kotlinOptions block removed — jvmTarget now configured via
+    // the top-level `kotlin { compilerOptions { ... } }` block below.
 
     signingConfigs {
         create("release") {
@@ -93,18 +92,21 @@ android {
         targetSdk = flutterTargetSdkVersion
         versionCode = flutterVersionCode
         versionName = flutterVersionName
-        // ADD THIS LINE for language support
-        resourceConfigurations.addAll(listOf(
-            "en",           // English
-            "es",           // Spanish
-            "de",           // German
-            "fr",           // French
-            "it",           // Italian
-            "ja",           // Japanese
-            "ru",           // Russian
-            "zh",           // Chinese (will include zh-CN, zh-TW, etc.)
-            "tl",           // Tagalog, Filipino
-        ))
+        // NOTE: resourceConfigurations moved to androidResources.localeFilters below
+    }
+
+    androidResources {
+        localeFilters += listOf(
+            "en",
+            "es",
+            "de",
+            "fr",
+            "it",
+            "ja",
+            "ru",
+            "zh",
+            "tl",
+        )
     }
 
     buildTypes {
@@ -134,6 +136,13 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
         }
+    }
+}
+
+// Migrated from deprecated kotlinOptions — required by AGP 9's built-in Kotlin
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
     }
 }
 

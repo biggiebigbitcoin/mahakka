@@ -19,10 +19,9 @@ MemoModelCreator _$MemoModelCreatorFromJson(
   profileImgurUrl: json['profileImgurUrl'] as String?,
   bchAddressCashtokenAware: json['bchAddressCashtokenAware'] as String? ?? "",
   hasRegisteredAsUserFixed: json['hasRegisteredAsUserFixed'] as bool? ?? false,
-  lastRegisteredCheck:
-      json['lastRegisteredCheck'] == null
-          ? null
-          : DateTime.parse(json['lastRegisteredCheck'] as String),
+  lastRegisteredCheck: json['lastRegisteredCheck'] == null
+      ? null
+      : DateTime.parse(json['lastRegisteredCheck'] as String),
   profileImageAvatarSerialized: json['profileImageAvatarSerialized'] as String?,
   profileImageDetailSerialized: json['profileImageDetailSerialized'] as String?,
 );

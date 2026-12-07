@@ -66,7 +66,7 @@ dependencies:
   video_player: ^2.10.0
   chewie: ^1.13.0
   flutter_svg: ^2.2.1
-  flutter_avif: ^3.1.0
+  any_image_view: ^2.5.0
   encrypt: ^5.0.3
   crypto: ^3.0.6
   flutter_secure_storage: ^9.2.4

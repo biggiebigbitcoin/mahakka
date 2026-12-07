@@ -18,11 +18,12 @@ pluginManagement {
 
 plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
-    id("com.android.application") version "8.7.3" apply false
-    // START: FlutterFire Configuration
-    id("com.google.gms.google-services") version("4.3.15") apply false
-    // END: FlutterFire Configuration
-    id("org.jetbrains.kotlin.android") version "2.1.0" apply false
+    // Minimum requirement is 9.1.1, recommended to use 9.3.1 to match the template
+    id("com.android.application") version "9.3.1" apply false
+    // FlutterFire configuration remains unchanged, but ensure compatibility
+    id("com.google.gms.google-services") version "4.3.15" apply false
+    // Kotlin plugin: Flutter 3.50 minimum requirement is 2.4.10
+    id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 }
 
 include(":app")

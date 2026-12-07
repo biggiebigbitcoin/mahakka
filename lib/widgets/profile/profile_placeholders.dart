@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_avif/flutter_avif.dart';
+import 'package:any_image_view/any_image_view.dart';
 import 'package:mahakka/app_bar_burn_mahakka_theme.dart';
 
 // Helper for logging errors consistently if needed within these placeholder widgets
@@ -20,7 +20,13 @@ class ProfileLoadingScaffold extends StatelessWidget {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBarBurnMahakkaTheme(false),
-      body: Center(child: AvifImage(image: AssetAvifImage("assets/images/icon_round_loading_256.avif"), height: 200, width: 200)),
+      body: Center(
+        child: AnyImageView(
+          imagePath: 'assets/images/icon_round_loading_256.avif',
+          height: 200,
+          width: 200,
+        ),
+      ),
     );
   }
 }

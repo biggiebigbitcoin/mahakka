@@ -1,8 +1,8 @@
 import 'dart:async';
 
+import 'package:any_image_view/any_image_view.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_avif/flutter_avif.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -162,45 +162,69 @@ class UnifiedImageWidgetState extends ConsumerState<UnifiedImageWidget> {
     }
   }
 
+  // Widget _buildAvifImage(String url, ColorScheme colorScheme, TextTheme textTheme) {
+  //   try {
+  //     return AvifImage.network(
+  //       url,
+  //       fit: getBoxFit(currentFitMode),
+  //       width: widget.width,
+  //       height: widget.height,
+  //       errorBuilder: (context, error, stackTrace) {
+  //         return widget.errorWidget ?? _buildErrorWidget('AVIF Load Error', colorScheme, textTheme);
+  //       },
+  //       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+  //         if (wasSynchronouslyLoaded) return child;
+  //         return AnimatedOpacity(
+  //           opacity: frame == null ? 0 : 1,
+  //           duration: const Duration(milliseconds: 300),
+  //           curve: Curves.easeOut,
+  //           child: child,
+  //         );
+  //       },
+  //       loadingBuilder: (context, child, loadingProgress) {
+  //         if (loadingProgress == null) return child;
+  //
+  //         if (!widget.showLoadingProgress) {
+  //           return widget.placeholder ?? _buildDefaultPlaceholder(colorScheme);
+  //         }
+  //
+  //         return Center(
+  //           child: CircularProgressIndicator(
+  //             value: loadingProgress.expectedTotalBytes != null
+  //                 ? loadingProgress.cumulativeBytesLoaded / loadingProgress.expectedTotalBytes!
+  //                 : null,
+  //             valueColor: AlwaysStoppedAnimation<Color>(colorScheme.primary),
+  //             backgroundColor: colorScheme.surfaceVariant,
+  //           ),
+  //         );
+  //       },
+  //     );
+  //   } catch (e) {
+  //     return widget.errorWidget ?? _buildErrorWidget('AVIF Load Error: $e', colorScheme, textTheme);
+  //   }
+  // }
   Widget _buildAvifImage(String url, ColorScheme colorScheme, TextTheme textTheme) {
     try {
-      return AvifImage.network(
-        url,
+      return AnyImageView(
+        imagePath: url,
         fit: getBoxFit(currentFitMode),
         width: widget.width,
         height: widget.height,
-        errorBuilder: (context, error, stackTrace) {
-          return widget.errorWidget ?? _buildErrorWidget('AVIF Load Error', colorScheme, textTheme);
-        },
-        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-          if (wasSynchronouslyLoaded) return child;
-          return AnimatedOpacity(
-            opacity: frame == null ? 0 : 1,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-            child: child,
-          );
-        },
-        loadingBuilder: (context, child, loadingProgress) {
-          if (loadingProgress == null) return child;
-
-          if (!widget.showLoadingProgress) {
-            return widget.placeholder ?? _buildDefaultPlaceholder(colorScheme);
-          }
-
-          return Center(
-            child: CircularProgressIndicator(
-              value: loadingProgress.expectedTotalBytes != null
-                  ? loadingProgress.cumulativeBytesLoaded / loadingProgress.expectedTotalBytes!
-                  : null,
-              valueColor: AlwaysStoppedAnimation<Color>(colorScheme.primary),
-              backgroundColor: colorScheme.surfaceVariant,
-            ),
-          );
-        },
+        errorWidget: widget.errorWidget ??
+            _buildErrorWidget('AVIF Load Error', colorScheme, textTheme),
+        // AnyImageView fades the image in itself; fadeDuration defaults to 400ms.
+        // If you want the exact 300ms ease-out timing, set it explicitly.
+        fadeDuration: const Duration(milliseconds: 300),
+        // When showLoadingProgress is false, use the custom placeholder.
+        // Otherwise, pass null to let AnyImageView show its default shimmer,
+        // which serves as the loading indicator.
+        placeholderWidget: widget.showLoadingProgress
+            ? null
+            : (widget.placeholder ?? _buildDefaultPlaceholder(colorScheme)),
       );
     } catch (e) {
-      return widget.errorWidget ?? _buildErrorWidget('AVIF Load Error: $e', colorScheme, textTheme);
+      return widget.errorWidget ??
+          _buildErrorWidget('AVIF Load Error: $e', colorScheme, textTheme);
     }
   }
 
