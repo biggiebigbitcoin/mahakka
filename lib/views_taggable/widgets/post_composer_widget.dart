@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mahakka/app_utils.dart';
 import 'package:mahakka/memo/base/memo_verifier.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../custom_flutter_tagger_controller.dart';
 import '../../widgets/character_limited_textfield.dart';
 
-class PostComposerWidget extends StatelessWidget {
+class PostComposerWidget extends ConsumerWidget {
   final CustomFlutterTaggerController controller;
   final VoidCallback? onSend;
   final EdgeInsets insets;
@@ -13,6 +15,7 @@ class PostComposerWidget extends StatelessWidget {
   final ValueChanged<String> onInputText;
   final String hintText;
   final Key? containerKey;
+  final int mediaUrlLength;
 
   const PostComposerWidget({
     Key? key,
@@ -23,10 +26,11 @@ class PostComposerWidget extends StatelessWidget {
     required this.hintText,
     this.containerKey,
     required this.onInputText,
+    required this.mediaUrlLength,
   }) : super(key: key);
 
   @override
-  Widget build(BuildContext ctx) {
+  Widget build(BuildContext ctx, WidgetRef ref) {
     final ThemeData theme = Theme.of(ctx);
     final ColorScheme colorScheme = theme.colorScheme;
     final MainAxisAlignment columnMainAxisAlignment = insets == EdgeInsets.zero ? MainAxisAlignment.end : MainAxisAlignment.start;
@@ -47,7 +51,7 @@ class PostComposerWidget extends StatelessWidget {
                 child: SizedBox(
                   child: CharacterLimitedTextField(
                     controller: controller,
-                    maxLength: MemoVerifier.maxPostLength,
+                    maxLength: MemoVerifier.maxPostLength - mediaUrlLength,
                     hintText: hintText,
                     onChanged: onInputText,
                     minLines: 4,
@@ -94,12 +98,18 @@ class PostComposerWidget extends StatelessWidget {
       final cursorPosition = selection.baseOffset;
 
       if (cursorPosition < 0) {
-        controller.text = "${text.trim()} $action ";
+        // controller.text = "${text.trim()} $action ";
+        controller.text = "${text.trim()} $action";
         controller.selection = TextSelection.collapsed(offset: controller.text.length);
         return;
       }
 
-      final hasSpaceBefore = cursorPosition == 0 || text[cursorPosition - 1] == ' ';
+      var hasSpaceBefore = false;
+      try {
+        hasSpaceBefore = cursorPosition != 0 && text[cursorPosition - 1] == ' ';
+      } catch (e) {
+        Sentry.captureException(e);
+      }
       final hasSpaceAfter = cursorPosition == text.length || text[cursorPosition] == ' ';
 
       String newText;

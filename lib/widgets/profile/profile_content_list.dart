@@ -10,6 +10,7 @@ import 'package:mahakka/widgets/limit_info_widget.dart';
 import 'package:mahakka/widgets/profile/profile_placeholders.dart';
 import 'package:mahakka/widgets/unified_video_player.dart';
 import 'package:mahakka/youtube_video_checker.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
 void _logListError(String message, [dynamic error, StackTrace? stackTrace]) {
@@ -190,7 +191,8 @@ class _ProfileContentListState extends ConsumerState<ProfileContentList> {
               children: [
                 if (videoPost.text != null && videoPost.text!.isNotEmpty) ...[PostExpandableText(post: videoPost), const SizedBox(height: 8)],
                 Text(
-                  "${widget.creatorName}, ${videoPost.age}",
+                  // "${widget.creatorName}, ${videoPost.age}",
+                  "${widget.creatorName}",
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant.withOpacity(0.8)),
                 ),
               ],
@@ -202,8 +204,12 @@ class _ProfileContentListState extends ConsumerState<ProfileContentList> {
   }
 
   Widget _buildTextOnlyListItem(BuildContext context, ThemeData theme, MemoModelPost post, int index) {
-    final String postTimestamp = post.age;
-
+    String postTimestamp = "";
+    try {
+      postTimestamp = post.createdDateTime!.toLocal().toString().split(' ')[0];
+    } catch (e) {
+      Sentry.captureException(e);
+    }
     return Card(
       color: ref.read(themeNotifierProvider).value!.isDarkMode ? Colors.black.withAlpha(33) : Colors.white.withAlpha(169),
       elevation: 1.0,
@@ -224,7 +230,7 @@ class _ProfileContentListState extends ConsumerState<ProfileContentList> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 9),
                 if (postTimestamp.isNotEmpty)
                   Text(
                     postTimestamp,

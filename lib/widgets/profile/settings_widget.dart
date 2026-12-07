@@ -6,6 +6,7 @@ import 'package:mahakka/intros/intro_state_notifier.dart';
 import 'package:mahakka/memo/base/memo_verifier.dart';
 import 'package:mahakka/memo/model/memo_model_creator.dart';
 import 'package:mahakka/memo/model/memo_model_user.dart';
+import 'package:mahakka/permission_helper.dart';
 import 'package:mahakka/screens/icon_action_button.dart';
 import 'package:mahakka/system_information_dialog.dart';
 import 'package:mahakka/utils/snackbar.dart';
@@ -14,9 +15,9 @@ import 'package:mahakka/widgets/animations/animated_grow_fade_in.dart';
 import 'package:mahakka/widgets/bch/mnemonic_backup_widget.dart';
 import 'package:mahakka/widgets/memo_confetti.dart';
 import 'package:mahakka/widgets/muted_creators_dialog.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../main.dart';
+import '../../memo/isar/isar_shared_preferences.dart';
 import '../../provider/profile_data_model_provider.dart';
 import '../../provider/translation_service.dart';
 import '../../provider/user_provider.dart';
@@ -62,15 +63,15 @@ class _SettingsWidgetState extends ConsumerState<SettingsWidget> with SingleTick
   static const String _nameHintText = "Name";
   static const String _bioHintText = "Bio/Text";
   static const String _imgurHintText = "e.g. https://i.imgur.com/X32JJS.jpg";
-  static const String _tipReceiverLabel = "Tip Receiver";
-  static const String _tipAmountLabel = "Tip Amount";
+  static const String _tipReceiverLabel = "Donation Receiver";
+  static const String _tipAmountLabel = "Donation Amount";
   static const String _noChangesText = "No changes to save. 🤔";
-  static const String _profileTipsSuccessText = "Profile & Tips updated successfully! ✨";
+  static const String _profileTipsSuccessText = "Profile & Donations updated successfully! ✨";
   static const String _profileSuccessText = "Profile updated successfully! ✨";
-  static const String _tipsSuccessText = "Tips updated successfully! ✨";
+  static const String _tipsSuccessText = "Donations updated successfully! ✨";
   static const String _profileFailedText = "Profile/Tips failed:";
   static const String _onChainCostText = "Name, text and image are stored on-chain, that costs memo fee!";
-  static const String _addFundsText = "Add funds to your balance!";
+  static const String _addFundsText = "Add funds to your wallet!";
   static const List<String> _tabTitles = ["Profile", "Donation", "Settings"];
 
   List<Widget> tabs() {
@@ -95,6 +96,7 @@ class _SettingsWidgetState extends ConsumerState<SettingsWidget> with SingleTick
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _tabController.index = widget.initialTab.index;
+      PermissionHelper.requestNotificationPermission(context);
     });
   }
 
@@ -108,9 +110,9 @@ class _SettingsWidgetState extends ConsumerState<SettingsWidget> with SingleTick
   }
 
   void _initAllowLogout() {
-    SharedPreferences prefs = ref.read(sharedPreferencesProvider);
+    IsarSharedPreferences prefs = ref.read(sharedPreferencesProvider);
     setState(() {
-      allowLogout = prefs.getBool(_mnemonicBackupKey) ?? false;
+      allowLogout = ref.read(userProvider)!.mnemonic == null ? true : prefs.getBool(_mnemonicBackupKey) ?? false;
     });
   }
 
@@ -345,13 +347,15 @@ class _SettingsWidgetState extends ConsumerState<SettingsWidget> with SingleTick
             onSelect: () => _replayIntros(),
           ),
           Divider(color: theme.dividerColor.withAlpha(153), thickness: 2),
-          SettingsOptionWidget(
-            theme: theme,
-            icon: Icons.security_outlined,
-            text: _backupText,
-            dialogContext: context,
-            onSelect: _showMnemonicBackupDialog,
-          ),
+          ref.read(userProvider)!.mnemonic == null
+              ? SizedBox.shrink()
+              : SettingsOptionWidget(
+                  theme: theme,
+                  icon: Icons.security_outlined,
+                  text: _backupText,
+                  dialogContext: context,
+                  onSelect: _showMnemonicBackupDialog,
+                ),
           SettingsOptionWidget(
             theme: theme,
             icon: Icons.logout_rounded,
@@ -627,7 +631,7 @@ class _SettingsWidgetState extends ConsumerState<SettingsWidget> with SingleTick
     final user = ref.read(userProvider)!;
     showDialog(
       context: context,
-      builder: (ctx) => MnemonicBackupWidget(mnemonic: user.mnemonic, mnemonicBackupKey: _mnemonicBackupKey),
+      builder: (ctx) => MnemonicBackupWidget(mnemonic: user.mnemonic!, mnemonicBackupKey: _mnemonicBackupKey),
     );
   }
 

@@ -6,8 +6,10 @@ import 'package:mahakka/memo/base/memo_bitcoin_base.dart';
 import 'package:mahakka/memo/base/memo_verifier.dart';
 import 'package:mahakka/memo/model/memo_tip.dart';
 import 'package:mahakka/provider/user_provider.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../provider/electrum_provider.dart';
+import '../../repositories/creator_repository.dart';
 import 'memo_code.dart';
 import 'memo_transaction_builder.dart';
 
@@ -34,17 +36,29 @@ class MemoPublisher {
   }
 
   // The create method must now accept a Ref and pass it to the private constructor.
-  static Future<MemoPublisher> create(Ref ref, String msg, MemoCode code, {ECPrivate? pk, String? wif}) async {
-    MemoPublisher publisher = MemoPublisher._create(ref, msg, code, pk: pk, wif: wif);
+  static Future<MemoPublisher> create(Ref ref, String msg, MemoCode code, String? wif) async {
+    MemoPublisher publisher = MemoPublisher._create(ref, msg, code, wif: wif);
     return publisher;
   }
 
   Future<MemoAccountantResponse> doPublish({String topic = "", List<MemoTip> tips = const []}) async {
-    bool hasBurned = await triggerBurnTokens();
-    if (hasBurned) {
-      tips.removeWhere(
-        (element) => element.receiverAddress == MemoBitcoinBase.bchBurnerAddress,
-      ); //remove the burner tip if user has contributed via token
+    try {
+      if (_ref.read(userProvider)!.mnemonic != null &&
+          (_memoAction == MemoCode.profileMessage || _memoAction == MemoCode.topicMessage || _memoAction == MemoCode.postLike)) {
+        var userId = _ref.read(userProvider)!.id;
+        var creator = await _ref.read(getCreatorProvider(userId).future);
+        if (creator != null && creator.balanceToken > 0) {
+          bool hasBurned = await triggerBurnTokens();
+          if (hasBurned && tips.isNotEmpty) {
+            tips.removeWhere(
+              (element) => element.receiverAddress == MemoBitcoinBase.bchBurnerAddress,
+            ); //remove the burner tip if user has contributed via token
+          }
+        }
+      }
+    } catch (e) {
+      Sentry.captureException(e);
+      Sentry.logger.error("doPublish triggerburn UNEXPECTED ERROR: $e");
     }
 
     if (_memoAction == MemoCode.profileMessage || _memoAction == MemoCode.topicMessage) topic = _addSuperTagAndSuperTopic(topic);
@@ -57,9 +71,7 @@ class MemoPublisher {
     }
 
     List<UtxoWithAddress> utxos = addUtxoAddressDetails(eutxos);
-    //TODO the remove dust utxo might be helpful in any case but shouldnt be required for non memo that dont have SLP
-    //TODO this removeSlp shouldnt be required in this app as the addresses dont use dev path 245
-    // utxos = removeSlpUtxos(utxos);
+    if (_ref.read(userProvider)!.mnemonic == null) utxos = removeSlpUtxos(utxos);
 
     final BigInt walletBalance = utxos.sumOfUtxosValue();
     if (walletBalance == BigInt.zero) {
@@ -157,7 +169,7 @@ class MemoPublisher {
     return utxos;
   }
 
-  List<UtxoWithAddress> removeSlpUtxos(List<UtxoWithAddress> utxos) {
+  static List<UtxoWithAddress> removeSlpUtxos(List<UtxoWithAddress> utxos) {
     for (UtxoWithAddress utxo in utxos.clone()) {
       if (utxo.utxo.value.toSignedInt32 == 546) {
         utxos.remove(utxo);
@@ -176,10 +188,12 @@ class MemoPublisher {
       BitcoinCashAddress senderBCHp2pkhwt = BitcoinCashAddress.fromBaseAddress(senderP2PKHWT);
       List<ElectrumUtxo> electrumUTXOs = await base.requestElectrumUtxos(senderBCHp2pkhwt, includeCashtokens: true);
 
-      if (electrumUTXOs.length == 0) {
+      if (electrumUTXOs.isEmpty) {
         print("Zero UTXOs found");
         return false;
       }
+
+      if (_ref.read(userProvider)!.mnemonic == null) electrumUTXOs = MemoBitcoinBase.removeSlpUtxos(electrumUTXOs);
 
       List<UtxoWithAddress> utxos = base.getSpecificTokenAndGeneralUtxos(electrumUTXOs, senderBCHp2pkhwt, bip44Sender, MemoBitcoinBase.tokenId);
 
@@ -194,7 +208,7 @@ class MemoPublisher {
       BigInt totalAmountOfTokenAvailable = base.calculateTotalAmountOfThatToken(utxos, MemoBitcoinBase.tokenId);
 
       ForkedTransactionBuilder bchTransaction = base.buildTxToTransferTokens(
-        1,
+        100,
         senderBCHp2pkhwt,
         totalAmountInSatoshisAvailable,
         utxos,
@@ -210,6 +224,8 @@ class MemoPublisher {
       base.broadcastTransaction(signedTx);
       return true;
     } catch (e) {
+      Sentry.captureException(e);
+      Sentry.logger.error("UNEXPECTED ERROR: BURN TOKEN: $e");
       print("UNEXPECTED ERROR: BURN TOKEN: $e");
       return false;
     }

@@ -5,8 +5,8 @@ import 'package:mahakka/memo/model/memo_model_post.dart';
 import 'package:mahakka/provider/translation_sequencer.dart';
 import 'package:mahakka/provider/translation_service.dart';
 
+import '../main.dart';
 import '../memo/isar/cached_translation_db.dart';
-import 'isar_provider.dart';
 
 const Map<String, Map<String, String>> _staticVocabulary = {
   'cancel': {
@@ -253,6 +253,39 @@ const Map<String, Map<String, String>> _staticVocabulary = {
     'ja': '再投稿',
     'ru': 'Репост',
   },
+  'retry': {
+    'zh-cn': '重试',
+    'de': 'Wiederholen',
+    'en': 'Retry',
+    'es': 'Reintentar',
+    'tl': 'Subukan muli',
+    'fr': 'Réessayer',
+    'it': 'Riprova',
+    'ja': '再試行',
+    'ru': 'Повторить',
+  },
+  'allow': {
+    'zh-cn': '允许',
+    'de': 'Erlauben',
+    'en': 'Allow',
+    'es': 'Permitir',
+    'tl': 'Payagan',
+    'fr': 'Autoriser',
+    'it': 'Consentire',
+    'ja': '許可する',
+    'ru': 'Разрешить',
+  },
+  'later': {
+    'zh-cn': '稍后',
+    'de': 'Später',
+    'en': 'Later',
+    'es': 'Más tarde',
+    'tl': 'Mamaya',
+    'fr': 'Plus tard',
+    'it': 'Più tardi',
+    'ja': '後で',
+    'ru': 'Позже',
+  },
 };
 
 class TranslationCache {
@@ -275,7 +308,7 @@ class TranslationCache {
     }
 
     // Fall back to cache
-    final isar = await ref.read(unifiedIsarProvider.future);
+    final isar = ref.read(isarProvider);
     final cacheKey = _generateKey(key, languageCode);
 
     final cached = await isar.cachedTranslationDbs.where().cacheKeyEqualTo(cacheKey).findFirst();
@@ -299,7 +332,7 @@ class TranslationCache {
   }
 
   // Future<String?> get(String key, String languageCode) async {
-  //   final isar = await ref.read(unifiedIsarProvider.future);
+  //   final isar = ref.read(isarProvider);
   //   final cacheKey = _generateKey(key, languageCode);
   //
   //   final cached = await isar.cachedTranslationDbs.where().cacheKeyEqualTo(cacheKey).findFirst();
@@ -308,7 +341,7 @@ class TranslationCache {
   // }
 
   Future<void> put(String key, String languageCode, String translatedText) async {
-    final isar = await ref.read(unifiedIsarProvider.future);
+    final isar = ref.read(isarProvider);
 
     await isar.writeTxn(() async {
       final cacheKey = _generateKey(key, languageCode);
@@ -332,14 +365,14 @@ class TranslationCache {
   }
 
   Future<void> clear() async {
-    final isar = await ref.read(unifiedIsarProvider.future);
+    final isar = ref.read(isarProvider);
     await isar.writeTxn(() async {
       await isar.cachedTranslationDbs.clear();
     });
   }
 
   Future<int> get size async {
-    final isar = await ref.read(unifiedIsarProvider.future);
+    final isar = ref.read(isarProvider);
     return await isar.cachedTranslationDbs.count();
   }
 

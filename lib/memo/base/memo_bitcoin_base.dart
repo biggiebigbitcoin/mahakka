@@ -1,5 +1,7 @@
 import 'package:bitcoin_base/bitcoin_base.dart';
 import 'package:blockchain_utils/blockchain_utils.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mahakka/provider/user_provider.dart';
 
 import 'socket/electrum_websocket_service.dart';
 
@@ -29,9 +31,12 @@ class MemoBitcoinBase {
   //TODO MAKE SURE THIS URL IS OPENED IN OWN WEBVIEW TO APPRECIATE LOGIN STATUS
   static const String memoExplorerUrlPrefix = "https://memo.cash/explore/address/";
   static const String memoExplorerUrlSuffix = "?p=utxos";
-  static const String cauldronSwapTokenUrl = "https://app.cauldron.quest/swap/d44bf7822552d522802e7076dc9405f5e43151f0ac12b9f6553bda1ce8560002";
-  static const String tokenTicker = "PEPE";
-  static const String tokenId = "d44bf7822552d522802e7076dc9405f5e43151f0ac12b9f6553bda1ce8560002";
+  // static const String cauldronSwapTokenUrl = "https://app.cauldron.quest/swap/d44bf7822552d522802e7076dc9405f5e43151f0ac12b9f6553bda1ce8560002";
+  static const String cauldronSwapTokenUrl = "https://app.cauldron.quest/swap/ee4bc04f7c39b380a0d7d5c86d9514af4f76f6b65da8fdd9d21f349ebd973f7c";
+  // static const String tokenTicker = "PEPE";
+  // static const String tokenId = "d44bf7822552d522802e7076dc9405f5e43151f0ac12b9f6553bda1ce8560002";
+  static const String tokenTicker = "MKA";
+  static const String tokenId = "ee4bc04f7c39b380a0d7d5c86d9514af4f76f6b65da8fdd9d21f349ebd973f7c";
 
   static const mainnetServers = [
     "cashnode.bch.ninja", // Kallisti / Selene Official
@@ -60,13 +65,14 @@ class MemoBitcoinBase {
   ElectrumWebSocketService? service;
   BitcoinCashNetwork? network;
   ElectrumProvider? provider;
+  Ref ref;
 
-  MemoBitcoinBase._create() {
+  MemoBitcoinBase._create(this.ref) {
     network = BitcoinCashNetwork.mainnet;
   }
 
-  static Future<MemoBitcoinBase> create() async {
-    MemoBitcoinBase instance = MemoBitcoinBase._create();
+  static Future<MemoBitcoinBase> create(ref) async {
+    MemoBitcoinBase instance = MemoBitcoinBase._create(ref);
 
     // Create a list of servers to try, excluding any from the bad servers list.
     final serversToTry = mainnetServers.where((server) => !_badServers.contains(server)).toList();
@@ -98,6 +104,15 @@ class MemoBitcoinBase {
     _badServers.clear();
   }
 
+  static List<ElectrumUtxo> removeSlpUtxos(List<ElectrumUtxo> utxos) {
+    for (ElectrumUtxo utxo in utxos.clone()) {
+      if (utxo.value.toSignedInt32 == 546) {
+        utxos.remove(utxo);
+      }
+    }
+    return utxos;
+  }
+
   Future<Balance> getBalances(String address) async {
     const tokenId = MemoBitcoinBase.tokenId;
     final isLegacy = !address.startsWith('bitcoincash:');
@@ -113,7 +128,11 @@ class MemoBitcoinBase {
         typedAddress = BitcoinCashAddress(address);
       }
 
-      final electrumUtxos = await requestElectrumUtxos(typedAddress, includeCashtokens: hasToken);
+      var electrumUtxos = await requestElectrumUtxos(typedAddress, includeCashtokens: hasToken);
+      //TODO this implies that any other creator except own user balance with slp tx will still have a wrong balance displayed
+      if (ref.read(userProvider)!.mnemonic == null) {
+        electrumUtxos = removeSlpUtxos(electrumUtxos);
+      }
 
       print('Found ${electrumUtxos.length} UTXOs for the address.');
 
@@ -218,14 +237,16 @@ class MemoBitcoinBase {
     return P2pkhAddress.fromHash160(addrHash: pubKey.toAddress().addressProgram, type: P2pkhAddressType.p2pkh);
   }
 
-  static ECPrivate createBip44PrivateKey(String mnemonic, String derivationPath) {
-    //TODO check that derivationPath is one of specified Enums
+  static ECPrivate createBip44PrivateKey({String? mnemonic, String? devPath, String? wif}) {
+    if (wif == null) {
+      List<int> seed = Bip39SeedGenerator(Mnemonic.fromString(mnemonic!)).generate();
 
-    List<int> seed = Bip39SeedGenerator(Mnemonic.fromString(mnemonic)).generate();
-
-    Bip32Slip10Secp256k1 bip32 = Bip32Slip10Secp256k1.fromSeed(seed);
-    Bip32Base bip44 = bip32.derivePath(derivationPath);
-    return ECPrivate.fromBytes(bip44.privateKey.raw);
+      Bip32Slip10Secp256k1 bip32 = Bip32Slip10Secp256k1.fromSeed(seed);
+      Bip32Base bip44 = bip32.derivePath(devPath!);
+      return ECPrivate.fromBytes(bip44.privateKey.raw);
+    } else {
+      return ECPrivate.fromWif(wif, netVersion: BitcoinCashNetwork.mainnet.wifNetVer);
+    }
   }
 
   Future<String> broadcastTransaction(BtcTransaction tx) async {
@@ -253,16 +274,18 @@ class MemoBitcoinBase {
     return reversedHexString;
   }
 
-  Future<String> sendIpfs(List<Map<String, dynamic>> outputs, String mnemonic) async {
+  Future<String> sendIpfs(List<Map<String, dynamic>> outputs, {String? mnemonic, String? wif}) async {
     try {
       if (outputs.isEmpty) {
         throw Exception('No outputs provided for transaction');
       }
-      final privateKey = createBip44PrivateKey(mnemonic, derivationPathMemoBch);
+      final privateKey = createBip44PrivateKey(mnemonic: mnemonic, devPath: derivationPathMemoBch, wif: wif);
       final senderAddress = createAddressP2PKHWT(privateKey);
       final cashAddress = BitcoinCashAddress.fromBaseAddress(senderAddress);
-      final electrumUtxos = await requestElectrumUtxos(cashAddress);
+      var electrumUtxos = await requestElectrumUtxos(cashAddress);
+      if (mnemonic == null) electrumUtxos = removeSlpUtxos(electrumUtxos);
       final utxosWithAddress = transformUtxosAddAddressDetails(electrumUtxos, cashAddress, privateKey);
+
       final totalBalance = utxosWithAddress.fold(BigInt.zero, (previousValue, element) => previousValue + element.utxo.value);
       final bitcoinOutputs = <BitcoinOutput>[];
       BigInt totalOutputAmount = BigInt.zero;

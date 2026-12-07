@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mahakka/dart_web_scraper/common/enums.dart';
 import 'package:mahakka/dart_web_scraper/common/models/parser_model.dart';
 import 'package:mahakka/dart_web_scraper/common/models/scraper_config_model.dart';
@@ -7,18 +6,19 @@ import 'package:mahakka/memo/firebase/post_scraper_firebase_service.dart';
 import 'package:mahakka/memo/firebase/tag_service.dart';
 import 'package:mahakka/memo/model/memo_model_tag.dart';
 import 'package:mahakka/memo/scraper/memo_scraper_utils.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
-import '../../main.dart';
+import '../isar/isar_shared_preferences.dart';
 import '../model/memo_model_post.dart';
 import 'memo_post_scraper.dart';
 
 const prefskey = "lastTagScrape123";
 
 class MemoScraperTag {
-  final Ref ref;
+  final IsarSharedPreferences prefs;
   final bool saveToFirebase;
   final String cacheId;
-  MemoScraperTag(this.cacheId, this.ref, this.saveToFirebase);
+  MemoScraperTag(this.cacheId, this.saveToFirebase, this.prefs);
   final tagService = TagService();
   final postService = PostScraperFirebaseService();
   bool _debugMode = kDebugMode;
@@ -29,60 +29,61 @@ class MemoScraperTag {
   /// [endOffset]: Ending offset for pagination
   /// [cacheId]: Unique identifier for caching purposes
   Future<void> startScrapeTags(List<String> orderBy, int startOffset, int endOffset) async {
-    for (String order in orderBy) {
-      for (int offset = startOffset; offset >= endOffset; offset -= 25) {
-        final prefs = ref.read(sharedPreferencesProvider);
-        // check if the first tag has changed
-        final sampleTags = await scrapeTags(order, offset);
-        if (sampleTags.isEmpty) continue;
+    try {
+      for (String order in orderBy) {
+        for (int offset = startOffset; offset >= endOffset; offset -= 25) {
+          // check if the first tag has changed
+          final sampleTags = await scrapeTags(order, offset);
+          if (sampleTags.isEmpty) continue;
 
-        final key = "$prefskey$cacheId";
-        final checkString = "${sampleTags[0].lastPost}${sampleTags[0].postCount}";
-        final lastCheckString = prefs.getString(key);
+          final key = "$prefskey$cacheId$orderBy$offset";
+          final checkString = "${sampleTags[0].lastPost}${sampleTags[0].postCount}";
+          final lastCheckString = prefs.getString(key);
 
-        if (lastCheckString == checkString) {
-          _print("MSTAG: ⏭️ Stop scraping - no changes detected! 🚫");
-          return; // Stop scraping - no changes detected
+          if (lastCheckString == checkString) {
+            _print("MSTAG: ⏭️ Stop scraping - no changes detected! 🚫");
+            continue; // Stop scraping - no changes detected
+          }
+
+          // Scrape tags for current order and offset
+          final List<MemoModelTag> allTags = await scrapeTags(order, offset);
+
+          // Filter tags that have new posts
+          final List<MemoModelTag> tagsWithNewPosts = await _filterTagsWithNewPosts(allTags);
+
+          if (tagsWithNewPosts.isEmpty) {
+            _print("MSTAG: 📭 No new posts found for $order$offset");
+            continue;
+          }
+
+          // Process each tag with new posts
+          await _scrapeTagsWithNewPosts(tagsWithNewPosts);
+
+          //ITS IMPORTANT TO SET THE CHECKSTRING ONLY AFTER SUCCESSFULLY SCRAPING
+          await prefs.setString(key, checkString);
+          _print("MSTAG: ✅ Scraped $order with offset $offset - Found ${tagsWithNewPosts.length} tags with new posts! 🎯");
         }
-
-        // Scrape tags for current order and offset
-        final List<MemoModelTag> allTags = await scrapeTags(order, offset);
-
-        // Filter tags that have new posts
-        final List<MemoModelTag> tagsWithNewPosts = await _filterTagsWithNewPosts(allTags);
-
-        if (tagsWithNewPosts.isEmpty) {
-          _print("MSTAG: 📭 No new posts found for $order$offset");
-          continue;
-        }
-
-        // Process each tag with new posts
-        await _processTagsWithNewPosts(tagsWithNewPosts);
-
-        //ITS IMPORTANT TO SET THE CHECKSTRING ONLY AFTER SUCCESSFULLY SCRAPING
-        await prefs.setString(key, checkString);
-        _print("MSTAG: ✅ Scraped $order with offset $offset - Found ${tagsWithNewPosts.length} tags with new posts! 🎯");
       }
+    } catch (e) {
+      Sentry.captureException(e);
+    } finally {
+      postService.forceProcessBatch();
+      tagService.forceProcessBatch();
     }
-
-    tagService.forceProcessBatch();
-    postService.forceProcessBatch();
     _print("MSTAG: 🏁 FINISHED SCRAPING TAGS! 🎉");
   }
 
   /// Filters tags to find only those with new posts
   Future<List<MemoModelTag>> _filterTagsWithNewPosts(List<MemoModelTag> allTags) async {
-    final prefs = ref.read(sharedPreferencesProvider);
-
     final List<MemoModelTag> tagsWithNewPosts = [];
 
     for (final tag in allTags) {
       final tagKey = "$prefskey$cacheId${tag.name}";
       final lastPostCount = int.tryParse(prefs.getString(tagKey) ?? "0") ?? 0;
+      tag.lastPostCount = lastPostCount;
 
       if (tag.postCount != null && tag.postCount! > lastPostCount) {
         // This tag has new posts
-        tag.lastCount = lastPostCount;
         tagsWithNewPosts.add(tag);
       }
     }
@@ -91,26 +92,18 @@ class MemoScraperTag {
   }
 
   Future<void> persistPostcountAfterSuccessfulScrape(MemoModelTag tag) async {
-    var prefs = ref.read(sharedPreferencesProvider);
     await prefs.setString("$prefskey$cacheId${tag.name}", tag.postCount.toString());
   }
 
   /// Processes tags that have new posts by scraping their content
-  Future<void> _processTagsWithNewPosts(List<MemoModelTag> tagsWithNewPosts) async {
+  Future<void> _scrapeTagsWithNewPosts(List<MemoModelTag> tagsWithNewPosts) async {
     for (final tag in tagsWithNewPosts) {
       try {
         // Scrape new posts for this tag
-        final List<MemoModelPost> newPosts = await _scrapeNewPostsForTag(tag, cacheId);
+        final List<MemoModelPost> newPosts = await _scrapePostsByTag(tag, cacheId);
 
         if (newPosts.isNotEmpty) {
-          // Save tag if it's new (no previous posts)
-          // if (tag.lastCount == 0) {
-          //TODO This be changed as soon as you need the post count data from Firebase, for now only from scrape is relevant
-          // await tagService.saveTag(tag);
-          // }
-
-          // Save all new posts
-          if (kDebugMode && saveToFirebase) {
+          if (saveToFirebase) {
             postService.savePostsBatch(
               newPosts,
               onFinish: (success, processedCount, failedPostIds) {
@@ -124,22 +117,11 @@ class MemoScraperTag {
                 }
               },
             );
-            // postService.savePostsBatch(newPosts);
-            //
-            // for (final post in newPosts) {
-            //   //TODO GET A CHECKSTRING FROM GITHUB THAT INCLUDES 100 MOST RECENTLY SAVED POST IDS AND AVOID DOUBLE PERSIST
-            //   await postService.savePost(post);
-            // }
           }
-
-          // ref.read(postCacheRepositoryProvider).savePosts(newPosts);
-          // ref.read(postCacheRepositoryProvider).clearPagesForFilter(null);
-
           _print("MSTAG: 💾 Saved ${newPosts.length} new posts for tag: ${tag.name} 🏷️");
         }
       } catch (e) {
-        _print("MSTAG: ❌ Error processing tag ${tag.name}: $e 🚨");
-        // Continue with other tags even if one fails
+        _print("MSTAG: ❌ Error processing tag ${tag.name}: $e 🚨", e: e);
       }
       persistPostcountAfterSuccessfulScrape(tag);
     }
@@ -159,8 +141,8 @@ class MemoScraperTag {
   }
 
   /// Scrapes new posts for a specific tag
-  Future<List<MemoModelPost>> _scrapeNewPostsForTag(MemoModelTag tag, String cacheId) async {
-    final int newPostsCount = tag.postCount! - (tag.lastCount ?? 0);
+  Future<List<MemoModelPost>> _scrapePostsByTag(MemoModelTag tag, String cacheId) async {
+    final int newPostsCount = tag.postCount! - (tag.lastPostCount ?? 0);
     int skippedCounter = 0;
 
     //TODO WHY IS THIS CHECKED TWICE AS IT WAS ALREADY CHECKED WHEN THIS TAG WAS ADDED TO THE LIST THATS BEING PROCESSED
@@ -213,7 +195,7 @@ class MemoScraperTag {
 
       return _parseTagsFromData(data);
     } catch (e) {
-      _print("MSTAG: ❌ Error scraping tags: $e 🚨");
+      _print("MSTAG: ❌ Error scraping tags: $e 🚨", e: e);
       return [];
     }
   }
@@ -245,7 +227,7 @@ class MemoScraperTag {
         //
         result.add(tag);
       } catch (e) {
-        _print("MSTAG: ❌ Error parsing tag data: $e 🚨");
+        _print("MSTAG: ❌ Error parsing tag data: $e 🚨", e: e);
       }
     }
 
@@ -262,7 +244,9 @@ class MemoScraperTag {
     );
   }
 
-  void _print(String s) {
+  void _print(String s, {e}) {
+    if (e != null) Sentry.captureException(e);
+
     if (kDebugMode) print(s);
   }
 }

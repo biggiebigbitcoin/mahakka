@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mahakka/app_utils.dart';
 import 'package:mahakka/intros/intro_enums.dart';
 import 'package:mahakka/intros/intro_state_notifier.dart';
+import 'package:mahakka/main.dart';
+import 'package:mahakka/memo/isar/isar_shared_preferences.dart';
 import 'package:mahakka/providers/navigation_providers.dart';
 import 'package:mahakka/screens/add_screen.dart';
 import 'package:mahakka/screens/feed_screen.dart';
@@ -14,6 +16,7 @@ import 'package:mahakka/utils/snackbar.dart';
 import '../intros/intro_animated_icon.dart';
 import '../ipfs/ipfs_pin_claim_service.dart';
 import '../memo/memo_webview_screen.dart';
+import '../permission_helper.dart';
 import '../provider/electrum_provider.dart';
 import '../provider/scraper_provider.dart';
 import '../providers/scroll_controller_provider.dart';
@@ -25,6 +28,18 @@ class HomeSceen extends ConsumerStatefulWidget {
   @override
   ConsumerState<HomeSceen> createState() => _HomeSceenState();
 }
+
+final feedFocusNodeProvider = Provider<FocusNode>((ref) {
+  final focusNode = FocusNode();
+  ref.onDispose(() => focusNode.dispose());
+  return focusNode;
+});
+
+final profileFocusNodeProvider = Provider<FocusNode>((ref) {
+  final focusNode = FocusNode();
+  ref.onDispose(() => focusNode.dispose());
+  return focusNode;
+});
 
 class _HomeSceenState extends ConsumerState<HomeSceen> with TickerProviderStateMixin {
   late TabController _tabController;
@@ -39,6 +54,7 @@ class _HomeSceenState extends ConsumerState<HomeSceen> with TickerProviderStateM
   void initState() {
     super.initState();
     final initialIndex = ref.read(currentTabIndexProvider);
+    var prefs = ref.read(sharedPreferencesProvider);
     _currentTabIndex = initialIndex;
     _previousTabIndex = initialIndex;
 
@@ -55,6 +71,19 @@ class _HomeSceenState extends ConsumerState<HomeSceen> with TickerProviderStateM
       final ipfsService = IpfsPinClaimService(bitcoinBase: bitcoinBase, serverUrl: 'https://file-stage.fullstack.cash');
       ipfsService.executeFakeApiRequestForWakeUp();
     });
+
+    requestNotificationPermissionEveryThreeAppStarts(prefs);
+  }
+
+  void requestNotificationPermissionEveryThreeAppStarts(IsarSharedPreferences prefs) {
+    var key = "startAppCounter";
+    var startCounter = prefs.getInt(key) ?? 1;
+    prefs.setInt(key, ++startCounter);
+    if (startCounter % 3 == 0) {
+      context.afterLayout(() {
+        PermissionHelper.requestNotificationPermission(context);
+      }, refreshUI: false);
+    }
   }
 
   void _animateIndicatorToTab(int targetIndex) {
@@ -87,6 +116,7 @@ class _HomeSceenState extends ConsumerState<HomeSceen> with TickerProviderStateM
     if (_lastIndex != index) {
       context.afterLayout(refreshUI: true, () {
         ref.read(feedScrollControllerProvider.notifier).resetScroll();
+        focusNodeKeyScroll(index);
       });
       _lastIndex = index;
     } else
@@ -103,6 +133,30 @@ class _HomeSceenState extends ConsumerState<HomeSceen> with TickerProviderStateM
     }
 
     _animateIndicatorToTab(index);
+  }
+
+  void focusNodeKeyScroll(int index) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(Duration(milliseconds: 100), () {
+        if (index == AppTab.feed.tabIndex) {
+          final focusNode = ref.read(feedFocusNodeProvider);
+          if (!focusNode.hasFocus) {
+            focusNode.requestFocus();
+            print('FOCUS: Requested focus for FeedScreen');
+          }
+        } else if (index == AppTab.profile.tabIndex) {
+          final focusNode = ref.read(profileFocusNodeProvider);
+          if (!focusNode.hasFocus) {
+            focusNode.requestFocus();
+            print('FOCUS: Requested focus for ProfileScreen');
+          }
+        } else {
+          // For other tabs, unfocus to prevent keyboard conflicts
+          FocusScope.of(context).unfocus();
+          print('FOCUS: unfocus');
+        }
+      });
+    });
   }
 
   @override

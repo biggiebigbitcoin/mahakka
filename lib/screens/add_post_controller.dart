@@ -100,7 +100,7 @@ class AddPostController extends StateNotifier<void> {
         clearMediaAfterPublish();
       } else {
         _showSnackBar('Publish failed: ${response.message}', isError: true);
-        showQrCodeDialog(ctx: _context, user: user, memoOnly: true, withDelay: true);
+        if (response != MemoAccountantResponse.connectionError) showQrCodeDialog(ctx: _context, user: user, memoOnly: true, withDelay: true);
       }
     } catch (e, s) {
       print("Error during publish: $e\n$s");
@@ -156,7 +156,7 @@ class AddPostController extends StateNotifier<void> {
     } else if (imgurUrl.isNotEmpty) {
       return " $imgurUrl";
     } else if (ipfsCid.isNotEmpty) {
-      return " ${IpfsConfig.preferredNode}$ipfsCid";
+      return " ${IpfsConfig.rewriteUrl}$ipfsCid";
     } else if (odyseeUrl.isNotEmpty) {
       return " $odyseeUrl";
     }
@@ -179,6 +179,23 @@ class AddPostController extends StateNotifier<void> {
     final odyseeUrl = ref.read(odyseeUrlProvider);
 
     return imgurUrl.isNotEmpty || youtubeId.isNotEmpty || ipfsCid.isNotEmpty || odyseeUrl.isNotEmpty;
+  }
+
+  int mediaUrlLength() {
+    final imgurUrl = ref.read(imgurUrlProvider);
+    final youtubeId = ref.read(youtubeVideoIdProvider);
+    final ipfsCid = ref.read(ipfsCidProvider);
+    final odyseeUrl = ref.read(odyseeUrlProvider);
+
+    return imgurUrl.isNotEmpty
+        ? imgurUrl.length
+        : youtubeId.isNotEmpty
+        ? youtubeId.length
+        : ipfsCid.isNotEmpty
+        ? ipfsCid.length
+        : odyseeUrl.isNotEmpty
+        ? odyseeUrl.length
+        : 0;
   }
 
   // In AddPostController class

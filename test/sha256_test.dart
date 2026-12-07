@@ -122,15 +122,15 @@ void main() {
       final actualSha256 = updateService.calculateSha256Sync(testApkFile);
 
       // Test correct checksum
-      final correctResult = updateService.verifyManualSha256(testApkFile, actualSha256);
+      final correctResult = updateService.verifyManualSha256(testApkFile, actualSha256, "");
       expect(correctResult, true, reason: 'Manual verification should return true for correct checksum');
 
       // Test wrong checksum
-      final wrongResult = updateService.verifyManualSha256(testApkFile, wrongSha256);
+      final wrongResult = updateService.verifyManualSha256(testApkFile, wrongSha256, "");
       expect(wrongResult, false, reason: 'Manual verification should return false for wrong checksum');
 
       // Test with spaces and different case
-      final formattedResult = updateService.verifyManualSha256(testApkFile, ' ${actualSha256.toUpperCase()} ');
+      final formattedResult = updateService.verifyManualSha256(testApkFile, ' ${actualSha256.toUpperCase()} ', "");
       expect(formattedResult, true, reason: 'Manual verification should handle formatting');
     });
 
@@ -194,13 +194,14 @@ void main() {
 
     test('getExpectedSha256 should handle version correctly', () async {
       // This test might need mocking depending on your implementation
-      final version = '4.3.29-BCH';
+      final version = '4.3.62-BCH';
       final sha256 = await updateService.getExpectedSha256(version);
 
       // sha256 might be null if network call fails, which is OK for test
-      if (sha256 != null) {
-        expect(sha256.length, 64, reason: 'SHA256 from server should be 64 characters');
-      }
+      // if (sha256 != null) {
+      expect(sha256!.length, 64, reason: 'SHA256 from server should be 64 characters');
+      expect(sha256, equals("46cc04136f70a7539bcd48f8accdabe70dc5d1a57ab7b050e6aa06f84d0dd405"));
+      // }
     });
 
     test('Current ABI should be arm64-v8a', () {

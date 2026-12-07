@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:mahakka/config_hide_on_feed_trigger.dart';
 import 'package:mahakka/dart_web_scraper/common/enums.dart';
 import 'package:mahakka/dart_web_scraper/common/models/parser_model.dart';
 import 'package:mahakka/dart_web_scraper/common/models/scraper_config_model.dart';
+import 'package:mahakka/memo/api/memo_model_post_api.dart';
 import 'package:mahakka/memo/firebase/post_scraper_firebase_service.dart';
 import 'package:mahakka/memo/model/memo_model_creator.dart';
 import 'package:mahakka/memo/model/memo_model_post.dart';
@@ -11,24 +14,21 @@ import 'package:mahakka/memo/model/memo_model_topic.dart';
 import 'package:mahakka/memo/scraper/memo_scraper_utils.dart';
 import 'package:mahakka/memo_data_checker.dart';
 import 'package:mahakka/youtube_video_checker.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
-import '../../main.dart';
 import '../firebase/topic_service.dart';
+import '../isar/isar_shared_preferences.dart';
 
 class MemoScraperTopic {
-  final Ref ref;
   final bool saveToFirebase;
+  final IsarSharedPreferences prefs;
 
-  MemoScraperTopic(this.ref, this.saveToFirebase);
+  final String keyTopic = "TopicScrape123";
+
+  MemoScraperTopic(this.saveToFirebase, this.prefs);
 
   /// Main entry point for scraping topics and their posts
-  /// [postsToPersist]: List to accumulate posts that need to be persisted
-  /// [cacheId]: Unique identifier for caching purposes
-  /// [startOffset]: Starting offset for pagination
-  /// [endOffset]: Ending offset for pagination
   Future<void> startScrapeTopics(String cacheId, int startOffset, int endOffset) async {
-    final prefs = ref.read(sharedPreferencesProvider);
     final topicService = TopicService();
     final postService = PostScraperFirebaseService();
 
@@ -37,29 +37,27 @@ class MemoScraperTopic {
       final List<MemoModelTopic> allTopics = await scrapeTopics(offset, cacheId);
 
       if (allTopics.isEmpty) {
-        print("\nSCRAPER TOPICS\nNo topics found for offset $offset");
+        _print("\nSCRAPER TOPICS\nNo topics found for offset $offset");
         continue;
       }
 
       // Filter topics that have new posts
-      final List<MemoModelTopic> topicsWithNewPosts = await _filterTopicsWithNewPosts(prefs, allTopics, cacheId);
+      final List<MemoModelTopic> topicsWithNewPosts = await _filterTopicsWithNewPosts(allTopics, cacheId);
 
       if (topicsWithNewPosts.isEmpty) {
-        print("\nSCRAPER TOPICS\nNo new posts found for offset $offset");
+        _print("\nSCRAPER TOPICS\nNo new posts found for offset $offset");
         continue;
       }
 
       // Process each topic with new posts
       await _processTopicsWithNewPosts(topicsWithNewPosts, cacheId, topicService, postService);
-      // await _processTopicsWithNewPosts(topicsWithNewPosts, cacheId, topicService, postService, postsToPersist);
 
-      print("\nSCRAPER TOPICS\nScraped offset $offset - Found ${topicsWithNewPosts.length} topics with new posts");
+      _print("\nSCRAPER TOPICS\nScraped offset $offset - Found ${topicsWithNewPosts.length} topics with new posts");
     }
 
-    topicService.forceProcessBatch();
     postService.forceProcessBatch();
-    print("\nSCRAPER TOPICS\nFINISHED SCRAPING TOPICS: $cacheId");
-    // return postsToPersist;
+    topicService.forceProcessBatch(keyTopic, cacheId, prefs);
+    _print("\nSCRAPER TOPICS\nFINISHED SCRAPING TOPICS: $cacheId");
   }
 
   /// Scrapes topics from the memo.cash website
@@ -71,18 +69,21 @@ class MemoScraperTopic {
 
       return _parseTopicsFromData(topicsData);
     } catch (e) {
-      print("\nSCRAPER TOPICS\nError scraping topics: $e");
+      Sentry.captureException(e);
+      _print("\nSCRAPER TOPICS\nError scraping topics: $e");
       return [];
     }
   }
 
-  final String keyTopic = "TopicScrape123";
-
   /// Filters topics to find only those with new posts using lastPostCount
-  Future<List<MemoModelTopic>> _filterTopicsWithNewPosts(SharedPreferences prefs, List<MemoModelTopic> allTopics, String cacheId) async {
+  Future<List<MemoModelTopic>> _filterTopicsWithNewPosts(List<MemoModelTopic> allTopics, String cacheId) async {
     final List<MemoModelTopic> topicsWithNewPosts = [];
 
     for (final topic in allTopics) {
+      if (!topic.isValidId()) {
+        continue;
+      }
+
       final topicKey = "$keyTopic$cacheId${topic.url}";
       final lastPostCount = int.tryParse(prefs.getString(topicKey) ?? "0") ?? 0;
 
@@ -104,73 +105,55 @@ class MemoScraperTopic {
     String cacheId,
     TopicService topicService,
     PostScraperFirebaseService postService,
-    // List<MemoModelTopic> postsToPersist,
   ) async {
-    for (final topic in topicsWithNewPosts) {
-      try {
-        // Scrape posts for this topic
-        final List<MemoModelPost> newPosts = await scrapeTopicHarvestPosts(topic, cacheId);
-
-        if (newPosts.isNotEmpty) {
-          // Add posts to the topic
-          // topic.posts.addAll(newPosts);
-
-          // Save topic to Firebase
-          //TODO FOR NOW ONLY SAVE NEW TOPICS AS FIREBASE POSTCOUNT DATA IS NOT USED, only the scraped postcount is used for the scraper checks
-          // if (topic.lastPostCount == 0) await topicService.saveTopic(topic);
-
-          // Save all new posts to Firebase
-          //TODO GET A CHECKSTRING FROM GITHUB THAT INCLUDES 100 MOST RECENTLY SAVED POST IDS AND AVOID DOUBLE PERSIST
-          if (kDebugMode && saveToFirebase) {
-            postService.savePostsBatch(
-              newPosts,
-              onFinish: (success, processedCount, failedPostIds) {
-                if (success) {
-                  if (kDebugMode) print("✅ Batch completed! Processed $processedCount posts");
-                  if (failedPostIds != null) {
-                    print("❌ Failed posts: ${failedPostIds.join(', ')}");
+    try {
+      for (final topic in topicsWithNewPosts) {
+        try {
+          final List<MemoModelPost> newPosts = await scrapeTopicHarvestPosts(topic, cacheId);
+          if (newPosts.isNotEmpty) {
+            if (saveToFirebase) {
+              postService.savePostsBatch(
+                newPosts,
+                onFinish: (success, processedCount, failedPostIds) {
+                  if (success) {
+                    if (kDebugMode) _print("✅ Batch completed! Processed $processedCount posts");
+                    if (failedPostIds != null) {
+                      _print("❌ Failed posts: ${failedPostIds.join(', ')}");
+                    }
+                  } else {
+                    _print("❌ Batch failed");
                   }
-                } else {
-                  print("❌ Batch failed");
-                }
-              },
-            );
-            // for (final post in newPosts) {
-            //   await postService.savePost(post);
-            // }
+                },
+              );
+            }
+            _print("\nSCRAPER TOPICS\nSaved ${newPosts.length} new posts for topic: ${topic.header}");
           }
-
-          // ref.read(postCacheRepositoryProvider).savePosts(newPosts);
-          // ref.read(postCacheRepositoryProvider).clearPagesForFilter(null);
-
-          // Add to persist list if needed
-          // postsToPersist.add(topic);
-
-          print("\nSCRAPER TOPICS\nSaved ${newPosts.length} new posts for topic: ${topic.header}");
+        } catch (e) {
+          Sentry.captureException(e);
+          _print("\nSCRAPER TOPICS\nError processing topic ${topic.header}: $e");
         }
-
-        final topicKey = "$keyTopic$cacheId${topic.url}";
-        (ref.read(sharedPreferencesProvider)).setString(topicKey, topic.postCount.toString());
-        // Clear posts to free memory (they're already persisted)
-        // topic.posts.clear();
-      } catch (e) {
-        print("\nSCRAPER TOPICS\nError processing topic ${topic.header}: $e");
-        // Continue with other topics even if one fails
       }
-    }
-    topicService.saveTopicsBatch(
-      topicsWithNewPosts,
-      onFinish: (success, processedCount, failedIds) {
-        if (success) {
-          if (kDebugMode) print("✅ Batch completed! Processed $processedCount Topics");
-          if (failedIds != null) {
-            print("❌ Failed topics: ${failedIds.join(', ')}");
+    } catch (e) {
+      Sentry.captureException(e);
+    } finally {
+      // Save topics batch
+      topicService.saveTopicsBatch(
+        keyTopic,
+        cacheId,
+        prefs,
+        topicsWithNewPosts,
+        onFinish: (success, processedCount, failedIds) {
+          if (success) {
+            if (kDebugMode) _print("✅ Batch completed! Processed $processedCount Topics");
+            if (failedIds != null) {
+              _print("❌ Failed topics: ${failedIds.join(', ')}");
+            }
+          } else {
+            _print("❌ Batch failed");
           }
-        } else {
-          print("❌ Batch failed");
-        }
-      },
-    );
+        },
+      );
+    }
   }
 
   /// Scrapes posts for a specific topic, only fetching new posts
@@ -181,23 +164,41 @@ class MemoScraperTopic {
       return [];
     }
 
+    var scrapeUrl = "${topic.url!}?x=$cacheId";
+    String apiUrl = "https://beta-api.memo.cash/post/topic?topic=${topic.url!.split("/").last}";
+    Iterable<dynamic>? fetchedFromApiList;
+    Map<String, Object>? postsData;
+
     try {
-      // Scrape all posts for this topic
-      final Map<String, Object> postsData = await MemoScraperUtil.createScraper(
-        "${topic.url!}?x=$cacheId",
-        _createPostScraperConfig(),
-        mockData: mockData,
-      );
-
-      // Parse all posts
-      final List<MemoModelPost> allPosts = await _parsePostsFromData(postsData, topic);
-
-      // Return only the new posts (most recent ones first)
-      // Since posts are typically ordered newest first, take the first N new posts
-      //TODO WHAT IF POSTS GET FILTERED BUT ANYWAY THE LAST NEW POST IS SAVED?
-      return allPosts.reversed.take(newPostsCount).toList();
+      var response = await http.get(Uri.parse(apiUrl));
+      if (response.statusCode == 200) {
+        fetchedFromApiList = json.decode(response.body);
+      } else {
+        _print("Api request response.statusCode != 200 $apiUrl, ${response.statusCode}, fallback to scraper");
+      }
     } catch (e) {
-      print("\nSCRAPER TOPICS\nError scraping posts for topic ${topic.header}: $e");
+      Sentry.captureException(e);
+      _print("Api request url: $apiUrl failed, fallback to scraper, error: $e");
+    }
+
+    try {
+      if (fetchedFromApiList == null) {
+        postsData = await MemoScraperUtil.createScraper(scrapeUrl, _createPostScraperConfig(), mockData: mockData);
+      }
+    } catch (e) {
+      Sentry.captureException(e);
+      _print("Scraping failed for url: $scrapeUrl error: $e");
+    }
+    _print("success on api: ${fetchedFromApiList != null}, url: $apiUrl, success on scrape: ${postsData != null}, url: $scrapeUrl");
+
+    try {
+      // Parse all posts
+      final List<MemoModelPost> allPosts = await _parsePostsFromData(topic, postsData: postsData, postListFromApiFetch: fetchedFromApiList);
+
+      return allPosts.take(newPostsCount).toList();
+    } catch (e) {
+      Sentry.captureException(e);
+      _print("\nSCRAPER TOPICS\nError scraping posts for topic ${topic.header}: $e");
       return [];
     }
   }
@@ -242,7 +243,8 @@ class MemoScraperTopic {
         itemIndex += 4;
       }
     } catch (e) {
-      print("\nSCRAPER TOPICS\nError parsing topics data: $e");
+      Sentry.captureException(e);
+      _print("\nSCRAPER TOPICS\nError parsing topics data: $e");
     }
 
     return topicList;
@@ -273,17 +275,22 @@ class MemoScraperTopic {
   }
 
   /// Parses posts from the scraped response
-  Future<List<MemoModelPost>> _parsePostsFromData(Map<String, Object> postsData, MemoModelTopic topic) async {
+  Future<List<MemoModelPost>> _parsePostsFromData(
+    MemoModelTopic topic, {
+    Map<String, Object>? postsData,
+    Iterable? postListFromApiFetch,
+  }) async {
     final List<MemoModelPost> postList = [];
 
     try {
-      final List postItems = postsData.values.first as List;
+      var isScraperFetch = postListFromApiFetch == null;
+      final List postItems = isScraperFetch ? postsData!.values.first as List : postListFromApiFetch.toList();
 
-      //TODO CHECK FOR LAST POST COUNT ONLY PROCESS NEW POST (thats achieved by the take method after this parsing method)
-      //TODO WHAT IF POSTS GET FILTERED BUT ANYWAY THE LAST NEW POST IS SAVED?
-      for (final Map<String, Object> postData in postItems) {
+      for (final Map<String, dynamic> postMap in postItems) {
         try {
-          final MemoModelPost post = _createPostFromData(postData, topic);
+          final MemoModelPost post = isScraperFetch
+              ? _createPostFromData(postMap, topic)
+              : MemoModelPostAPI.fromJson(postMap).toMemoModelPost();
 
           post.text ??= "";
           if (MemoScraperUtil.isTextOnly(post)) {
@@ -301,25 +308,28 @@ class MemoScraperTopic {
 
           postList.add(post);
         } catch (e) {
-          print("\nSCRAPER TOPICS\nError parsing individual post: $e");
+          Sentry.captureException(e);
+          _print("\nSCRAPER TOPICS\nError parsing individual post: $e");
         }
       }
     } catch (e) {
-      print("\nSCRAPER TOPICS\nError parsing posts data: $e");
+      Sentry.captureException(e);
+      _print("\nSCRAPER TOPICS\nError parsing posts data: $e");
     }
 
     return postList;
   }
 
   /// Creates a MemoModelPost from scraped post data
-  MemoModelPost _createPostFromData(Map<String, Object> postData, MemoModelTopic topic) {
+  MemoModelPost _createPostFromData(Map<String, dynamic> postData, MemoModelTopic topic) {
     // Parse like count with error handling
     int likeCount = 0;
     try {
       final String likeText = postData["likeCount"].toString();
       likeCount = int.tryParse(likeText.split("\n")[0]) ?? 0;
     } catch (e) {
-      print("\nSCRAPER TOPICS\nError parsing like count: $e");
+      Sentry.captureException(e);
+      _print("\nSCRAPER TOPICS\nError parsing like count: $e");
     }
 
     // Create creator object
@@ -350,21 +360,20 @@ class MemoScraperTopic {
     // Set up references and IDs
     MemoScraperUtil.linkReferencesAndSetId(post, topicId: topic.id, creatorId: creator.id);
 
-    // bool hasAtleastWhitelistedDomain = MemoRegExp(post.text!).hasAnyWhitelistedMediaUrl();
-    // if (!hasAtleastWhitelistedDomain) {
-    //   post.text = TextFilter.replaceNonWhitelistedDomains(post.text!);
-    // }
-
     return post;
   }
 
   /// Debug method to print topic information
   void printCurrentMemoModelTopic(MemoModelTopic currentTopic) {
-    print("\nSCRAPER TOPICS\nTopic: ${currentTopic.header}");
-    print("\nSCRAPER TOPICS\nURL: ${currentTopic.url}");
-    print("\nSCRAPER TOPICS\nFollowers: ${currentTopic.followerCount}");
-    print("\nSCRAPER TOPICS\nPost Count: ${currentTopic.postCount}");
-    print("\nSCRAPER TOPICS\nLast Post Count: ${currentTopic.lastPostCount}");
-    print("\nSCRAPER TOPICS\nLast Post: ${currentTopic.lastPost}");
+    _print("\nSCRAPER TOPICS\nTopic: ${currentTopic.header}");
+    _print("\nSCRAPER TOPICS\nURL: ${currentTopic.url}");
+    _print("\nSCRAPER TOPICS\nFollowers: ${currentTopic.followerCount}");
+    _print("\nSCRAPER TOPICS\nPost Count: ${currentTopic.postCount}");
+    _print("\nSCRAPER TOPICS\nLast Post Count: ${currentTopic.lastPostCount}");
+    _print("\nSCRAPER TOPICS\nLast Post: ${currentTopic.lastPost}");
+  }
+
+  void _print(String s) {
+    if (kDebugMode) print("TOPSCRAPE: $s");
   }
 }

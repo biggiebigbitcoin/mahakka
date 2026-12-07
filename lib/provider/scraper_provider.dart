@@ -3,9 +3,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mahakka/update_service.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../main.dart';
+import '../memo/firebase/post_scraper_firebase_service.dart';
+import '../memo/isar/isar_shared_preferences.dart';
 import '../memo/scraper/memo_scraper_tag.dart';
 import '../memo/scraper/memo_scraper_topics.dart';
 
@@ -14,16 +17,16 @@ final backgroundScraperManagerProvider = AsyncNotifierProvider<BackgroundScraper
 const bool forceScrape = false;
 const bool saveToFirebase = true;
 const bool deepScrape = false;
-const cacheId = "letsgonownew";
+const cacheId = "okeywhynot_";
 
 class BackgroundScraperManager extends AsyncNotifier<void> {
   Timer? _scraperTimer;
-  final Duration _initialDelay = Duration(seconds: 30);
-  final Duration _scrapeInterval = kDebugMode && !forceScrape ? Duration(hours: 3) : Duration(seconds: 60);
+  final Duration _initialDelay = Duration(seconds: 10);
+  final Duration _scrapeInterval = kDebugMode && !forceScrape ? Duration(hours: 3) : Duration(seconds: 10);
   final bool _debugMode = kDebugMode;
 
   static const String _lastScrapeKey = 'last_scrape_timestamp';
-  late SharedPreferences _prefs;
+  late IsarSharedPreferences _prefs;
 
   @override
   Future<void> build() async {
@@ -31,16 +34,18 @@ class BackgroundScraperManager extends AsyncNotifier<void> {
 
     // Initialize SharedPreferences
     _prefs = ref.read(sharedPreferencesProvider);
+    bool needsToUpdate = forceScrape ? false : ref.watch(updateInfoProvider).isUpdateAvailable;
 
     // Check if we should run scraping based on last scrape time
-    if (_shouldRunScraping()) {
+    if (_shouldRunScraping() && !needsToUpdate) {
       _scraperTimer = Timer.periodic(_scrapeInterval, (timer) {
         _runScrapingProcess();
       });
 
       Timer(_initialDelay, () => _runScrapingProcess());
     } else {
-      _print("BGS: ⏭️ Skipping initial scrape - recently completed! 📅");
+      Sentry.logger.debug("BGS: ⏭️ Skipping initial scrape - recently completed! 📅 or needs to update: $needsToUpdate");
+      _print("BGS: ⏭️ Skipping initial scrape - recently completed! 📅 or needs to update: $needsToUpdate");
 
       // Still set up the timer for future runs
       _scraperTimer = Timer.periodic(_scrapeInterval, (timer) {
@@ -49,6 +54,8 @@ class BackgroundScraperManager extends AsyncNotifier<void> {
     }
 
     ref.onDispose(() {
+      isScraping = false;
+      PostScraperFirebaseService.clearMetadataCache();
       _scraperTimer?.cancel();
       _print("BGS: 🛑 Timer disposed! 👋");
     });
@@ -105,49 +112,86 @@ class BackgroundScraperManager extends AsyncNotifier<void> {
       return;
     }
     if (isScraping) {
-      _print("BGS: ⏭️ Skipping scrape - its still running!");
+      _print("BGS: ⏭️ Skipping scrape - it's still running!");
       return;
     }
-    isScraping = true;
 
+    isScraping = true;
     state = const AsyncValue.loading();
-    _print("BGS: 🚀 Starting scraping process... 🎣");
+    _print("BGS: 🚀 Started scraping process... 🎣");
 
     try {
-      if (_debugMode) {
-        try {
-          await MemoScraperTopic(ref, saveToFirebase).startScrapeTopics(cacheId + "topics", deepScrape ? 200 : 0, 0);
-        } catch (e) {
-          _print("BGS: ❌ An error occurred during TOPIC scraping: $e 🚨");
-        }
-        try {
-          await MemoScraperTag(cacheId + "recent", ref, saveToFirebase).startScrapeTags(["/recent"], deepScrape ? 400 : 25, 0);
-          await MemoScraperTag(cacheId + "most", ref, saveToFirebase).startScrapeTags(["/most-posts"], deepScrape ? 400 : 0, 0);
-        } catch (e) {
-          _print("BGS: ❌ An error occurred during TAG scraping: $e 🚨");
-        }
-      } else {
-        try {
-          await MemoScraperTopic(ref, saveToFirebase).startScrapeTopics(cacheId + "topics", 0, 0);
-        } catch (e) {
-          _print("BGS: ❌ An error occurred during TOPIC scraping: $e 🚨");
-        }
-        try {
-          await MemoScraperTag(cacheId + "recent", ref, saveToFirebase).startScrapeTags(["/recent"], 25, 0);
-        } catch (e) {
-          _print("BGS: ❌ An error occurred during TAG scraping: $e 🚨");
-        }
-      }
+      // Use runZonedGuarded to catch even unhandled asynchronous errors
+      await runZonedGuarded(
+        () async {
+          // ✅ NEW: Initialize post metadata system
+          final postService = PostScraperFirebaseService();
+          await postService.initializePostMetadata();
 
-      // Update last scrape time only on successful completion
-      await _updateLastScrapeTime();
-      state = const AsyncValue.data(null);
-      _print("BGS: ✅ Scraping process completed! 🎉");
+          if (_debugMode) {
+            _print("BGS: debug mode scraping, forceScrape: $forceScrape, deepScrape: $deepScrape");
+            await _runDebugScraping();
+          } else {
+            await _runProductionScraping();
+          }
+
+          // Update last scrape time only on successful completion
+          await _updateLastScrapeTime();
+          state = const AsyncValue.data(null);
+          _print("BGS: ✅ Scraping process completed! 🎉");
+        },
+        (error, stackTrace) {
+          // This catches even unhandled async errors
+          _print("BGS: ❌ Unhandled error during scraping: $error 🚨");
+          Sentry.captureException(error, stackTrace: stackTrace);
+          state = AsyncValue.error(error, stackTrace);
+        },
+      );
     } catch (e, s) {
+      // This catches synchronous errors
+      _print("BGS: ❌ Synchronous error during scraping: $e 🚨");
+      Sentry.captureException(e, stackTrace: s);
       state = AsyncValue.error(e, s);
-      _print("BGS: ❌ An error occurred during scraping: $e 🚨");
     } finally {
+      // This should now be much more reliable
       isScraping = false;
+      _print("BGS: 🔓 Scraping state reset - isScraping: $isScraping");
+    }
+  }
+
+  // Extract the scraping logic for better organization
+  Future<void> _runDebugScraping() async {
+    try {
+      await MemoScraperTopic(saveToFirebase, _prefs).startScrapeTopics(cacheId + "topicz4", deepScrape ? 1500 : 25, 0);
+    } catch (e) {
+      _print("BGS: ❌ An error occurred during TOPIC scraping: $e 🚨");
+      Sentry.captureException(e);
+      // Don't rethrow - we want to continue with tag scraping
+    }
+
+    try {
+      await MemoScraperTag("${cacheId}recent", saveToFirebase, _prefs).startScrapeTags(["/recent"], deepScrape ? 1000 : 0, 0);
+      // await MemoScraperTag("${cacheId}most", saveToFirebase, _prefs).startScrapeTags(["/most-posts"], deepScrape ? 750 : 0, 0);
+    } catch (e) {
+      _print("BGS: ❌ An error occurred during TAG scraping: $e 🚨");
+      Sentry.captureException(e);
+      // Don't rethrow - we've logged the error
+    }
+  }
+
+  Future<void> _runProductionScraping() async {
+    try {
+      await MemoScraperTopic(saveToFirebase, _prefs).startScrapeTopics(cacheId + "topicz4", 100, 0);
+    } catch (e) {
+      _print("BGS: ❌ An error occurred during TOPIC scraping: $e 🚨");
+      Sentry.captureException(e);
+    }
+
+    try {
+      await MemoScraperTag(cacheId + "recent", saveToFirebase, _prefs).startScrapeTags(["/recent"], 100, 0);
+    } catch (e) {
+      _print("BGS: ❌ An error occurred during TAG scraping: $e 🚨");
+      Sentry.captureException(e);
     }
   }
 

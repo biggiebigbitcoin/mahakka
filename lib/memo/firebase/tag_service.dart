@@ -5,10 +5,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:mahakka/config.dart';
 import 'package:mahakka/memo/model/memo_model_tag.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
+
+import '../model/memo_model_tag_light.dart';
 
 class TagService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   static const String _tagsCollection = FirestoreCollections.tag;
+  final String _tagListCollectionAndDocumentId = "${FirestoreCollections.tag}_map";
 
   // FIFO cache for tracking persisted tag IDs
   static final _persistedTagIds = Queue<String>();
@@ -57,18 +61,18 @@ class TagService {
   void clearBatchQueue() {
     _batchQueue.clear();
     _cancelTimer();
-    print("Tag batch queue cleared");
+    _print("Tag batch queue cleared");
   }
 
   /// Manually forces the batch to process immediately
   void forceProcessBatch() {
     if (_batchQueue.isEmpty) {
-      print("Tag batch queue is empty, nothing to process");
+      _print("Tag batch queue is empty, nothing to process");
       _executeCallbackIfNeeded(true, 0, null);
       return;
     }
 
-    print("🔄 Manually forcing tag batch processing with ${_batchQueue.length} tags...");
+    _print("🔄 Manually forcing tag batch processing with ${_batchQueue.length} tags...");
     _processBatch();
   }
 
@@ -81,7 +85,7 @@ class TagService {
     final newTags = _filterDuplicates(tags);
 
     if (newTags.isEmpty) {
-      print("All tags in the batch are duplicates, skipping...");
+      _print("All tags in the batch are duplicates, skipping...");
       _executeCallbackIfNeeded(true, 0, null);
       return;
     }
@@ -102,7 +106,7 @@ class TagService {
     for (final tag in tags) {
       final tagId = tag.id;
       if (tagId.isEmpty) {
-        print("Tag has empty ID, skipping");
+        _print("Tag has empty ID, skipping");
         continue;
       }
 
@@ -122,7 +126,7 @@ class TagService {
     }
 
     if (duplicateIds.isNotEmpty) {
-      if (kDebugMode) print("Filtered out ${duplicateIds.length} duplicate tags: ${duplicateIds.join(', ')}");
+      if (kDebugMode) _print("Filtered out ${duplicateIds.length} duplicate tags: ${duplicateIds.join(', ')}");
     }
 
     return uniqueTags;
@@ -132,14 +136,14 @@ class TagService {
     for (final tag in tags) {
       _batchQueue.add(tag);
     }
-    print("Added ${tags.length} tags to batch queue. Queue size: ${_batchQueue.length}");
+    _print("Added ${tags.length} tags to batch queue. Queue size: ${_batchQueue.length}");
   }
 
   void _startOrResetTimer() {
     _cancelTimer();
 
     _batchTimer = Timer(_batchTimeout, () {
-      print("Tag batch timeout reached after ${_batchTimeout.inMinutes} minutes");
+      _print("Tag batch timeout reached after ${_batchTimeout.inMinutes} minutes");
       if (_batchQueue.isNotEmpty) {
         _processBatch();
       } else {
@@ -147,7 +151,7 @@ class TagService {
       }
     });
 
-    // print("Tag batch timer started/reset (${_batchTimeout.inMinutes} minutes)");
+    // _print("Tag batch timer started/reset (${_batchTimeout.inMinutes} minutes)");
   }
 
   void _cancelTimer() {
@@ -157,7 +161,7 @@ class TagService {
 
   Future<void> _processBatch() async {
     if (_batchQueue.isEmpty) {
-      print("Tag batch queue is empty, nothing to process");
+      _print("Tag batch queue is empty, nothing to process");
       _executeCallbackIfNeeded(true, 0, null);
       return;
     }
@@ -167,7 +171,7 @@ class TagService {
     final tagsToProcess = _batchQueue.toList();
     _batchQueue.clear();
 
-    print("Processing tag batch of ${tagsToProcess.length} tags...");
+    _print("Processing tag batch of ${tagsToProcess.length} tags...");
 
     try {
       final batch = _firestore.batch();
@@ -177,7 +181,7 @@ class TagService {
       for (final tag in tagsToProcess) {
         final tagId = tag.id;
         if (tagId.isEmpty) {
-          print("Skipping tag with empty ID");
+          _print("Skipping tag with empty ID");
           failedTagIds.add('empty_id_${tagsToProcess.indexOf(tag)}');
           continue;
         }
@@ -187,14 +191,15 @@ class TagService {
           batch.set(docRef, tag.toJson(), SetOptions(merge: true));
           successfulSaves++;
         } catch (e) {
-          print("Error adding tag $tagId to batch: $e");
+          Sentry.captureException(e);
+          _print("Error adding tag $tagId to batch: $e");
           failedTagIds.add(tagId);
         }
       }
 
       if (successfulSaves > 0) {
         await batch.commit();
-        print("✅ Tag batch commit successful! Saved $successfulSaves tags in 1 write operation");
+        _print("✅ Tag batch commit successful! Saved $successfulSaves tags in 1 write operation");
 
         // Add successful tags to persistence cache
         for (final tag in tagsToProcess) {
@@ -203,16 +208,110 @@ class TagService {
             _addToPersistedCache(tagId);
           }
         }
+
+        // ✅ NEW: Update the tag list with successfully processed tags
+        final successfulTags = tagsToProcess.where((t) => t.id.isNotEmpty && !failedTagIds.contains(t.id)).toList();
+        await _updateTagListCountAndAddNewIds(successfulTags);
       } else {
-        print("❌ No tags were successfully added to the batch");
+        _print("❌ No tags were successfully added to the batch");
       }
 
       _executeCallbackIfNeeded(true, successfulSaves, failedTagIds.isNotEmpty ? failedTagIds : null);
     } catch (e) {
-      print("❌ Tag batch commit failed: $e");
+      Sentry.captureException(e);
+      _print("❌ Tag batch commit failed: $e");
 
       final failedIds = tagsToProcess.where((t) => t.id.isNotEmpty).map((t) => t.id).toList();
       _executeCallbackIfNeeded(false, 0, failedIds.isNotEmpty ? failedIds : null);
+    }
+  }
+
+  Future<void> _updateTagListCountAndAddNewIds(List<MemoModelTag> newTags) async {
+    if (newTags.isEmpty) return;
+
+    try {
+      final tagListDocRef = _firestore.collection(_tagListCollectionAndDocumentId).doc(_tagListCollectionAndDocumentId);
+
+      // Get current document WITHOUT transaction
+      final docSnapshot = await tagListDocRef.get();
+
+      Map<String, dynamic> existingTags = {};
+      if (docSnapshot.exists) {
+        final data = docSnapshot.data();
+        if (data != null && data.containsKey('tags')) {
+          final tagsList = List<Map<String, dynamic>>.from(data['tags'] ?? []);
+          for (final tagData in tagsList) {
+            existingTags[tagData['id']] = tagData['count'];
+          }
+        }
+      }
+
+      // Update with new tags
+      for (final tag in newTags) {
+        existingTags[tag.id] = tag.postCount;
+      }
+
+      // Convert back to list format
+      final updatedTagsList = existingTags.entries.map((entry) => {'id': entry.key, 'count': entry.value}).toList();
+
+      // Update WITHOUT transaction
+      await tagListDocRef.set({
+        'tags': updatedTagsList,
+        'last_updated': FieldValue.serverTimestamp(),
+        'total_count': updatedTagsList.length,
+      }, SetOptions(merge: true));
+
+      _print("✅ Tag list updated with ${newTags.length} new tags");
+    } catch (e) {
+      Sentry.captureException(e);
+      _print("❌ Error updating tag list: $e");
+    }
+  }
+
+  /// Retrieves all lightweight tags from the tag list document
+  /// Automatically initializes the document if it doesn't exist
+  Future<List<MemoModelTagLight>> getLightweightTags() async {
+    try {
+      final tagListDocRef = _firestore.collection(_tagListCollectionAndDocumentId).doc(_tagListCollectionAndDocumentId);
+      final tagListDoc = await tagListDocRef.get();
+
+      //TODO this is created during batch process
+      // Initialize document if it doesn't exist
+      // if (!tagListDoc.exists) {
+      //   _print("🔄 Tag list document not found, initializing with existing tags...");
+      //
+      //   // Get all existing tags from the collection
+      //   final allTags = await getAllTags();
+      //
+      //   if (allTags.isEmpty) {
+      //     _print("No existing tags found to initialize the tag list");
+      //     return [];
+      //   }
+      //
+      //   // Convert to lightweight format for the tag list
+      //   final lightTags = allTags.map((tag) => {'id': tag.id, 'count': tag.postCount}).toList();
+      //
+      //   // Create the tag list document
+      //   await tagListDocRef.set({'tags': lightTags, 'last_updated': FieldValue.serverTimestamp(), 'total_count': lightTags.length});
+      //
+      //   _print("✅ Tag list document initialized with ${lightTags.length} existing tags");
+      // }
+
+      // Document exists, proceed with normal retrieval
+      final data = tagListDoc.data();
+      if (data == null || !data.containsKey('tags')) {
+        return [];
+      }
+
+      final tagsList = List<Map<String, dynamic>>.from(data['tags'] ?? []);
+      final lightTags = tagsList.map((tagData) => MemoModelTagLight(id: tagData['id'] ?? '', count: tagData['count'] ?? 0)).toList();
+
+      _print("Retrieved ${lightTags.length} lightweight tags from tag list");
+      return lightTags;
+    } catch (e) {
+      Sentry.captureException(e);
+      _print("Error retrieving lightweight tags: $e");
+      return [];
     }
   }
 
@@ -221,59 +320,6 @@ class TagService {
     if (callback != null) {
       callback(success, processedCount, failedTagIds);
       _currentOnFinishCallback = null;
-    }
-  }
-
-  // Original single save method (for backward compatibility)
-  Future<void> saveTag(MemoModelTag tag) async {
-    final tagId = tag.id;
-    if (tagId.isEmpty) {
-      throw ArgumentError("Tag ID cannot be empty");
-    }
-
-    if (_isTagAlreadyPersisted(tagId)) {
-      print("Tag $tagId already persisted, skipping save.");
-      return;
-    }
-
-    try {
-      final DocumentReference docRef = _firestore.collection(_tagsCollection).doc(tagId);
-      await docRef.set(tag.toJson(), SetOptions(merge: true));
-      _addToPersistedCache(tagId);
-      print("Tag '$tagId' saved successfully.");
-    } catch (e) {
-      print("Error saving tag '$tagId': $e");
-      rethrow;
-    }
-  }
-
-  // Batch version of incrementPostCountForTags
-  Future<void> incrementPostCountForTagsBatch(List<String> tagIds) async {
-    if (tagIds.isEmpty) return;
-
-    try {
-      final batch = _firestore.batch();
-      int successfulIncrements = 0;
-
-      for (String tagId in tagIds) {
-        if (tagId.isEmpty) continue;
-
-        try {
-          DocumentReference tagRef = _firestore.collection(_tagsCollection).doc(tagId);
-          batch.update(tagRef, {'postCount': FieldValue.increment(1), 'lastPost': FieldValue.serverTimestamp()});
-          successfulIncrements++;
-        } catch (e) {
-          print("Error adding tag $tagId to increment batch: $e");
-        }
-      }
-
-      if (successfulIncrements > 0) {
-        await batch.commit();
-        print("✅ Incremented postCount for $successfulIncrements tags in 1 write operation");
-      }
-    } catch (e) {
-      print("❌ Error in incrementPostCountForTagsBatch: $e");
-      rethrow;
     }
   }
 
@@ -290,125 +336,14 @@ class TagService {
         return MemoModelTag.fromJson(data)..id = doc.id;
       }).toList();
     } catch (e, s) {
-      print("Error fetching all tags: $e");
+      Sentry.captureException(e);
+      _print("Error fetching all tags: $e");
       print(s);
       return [];
     }
   }
 
-  Future<List<MemoModelTag>> getTagsPaginated({required int limit, DocumentSnapshot? startAfterDoc}) async {
-    Query query = _firestore.collection(_tagsCollection);
-
-    if (startAfterDoc != null) {
-      query = query.startAfterDocument(startAfterDoc);
-    }
-
-    final querySnapshot = await query.limit(limit).get();
-
-    return querySnapshot.docs.map((doc) {
-      return MemoModelTag.fromSnapshot(doc);
-    }).toList();
+  void _print(String s) {
+    if (kDebugMode) print("TAGSERVICE: " + s);
   }
-
-  Future<List<MemoModelTag>> searchTags(String query) async {
-    if (query.isEmpty) return [];
-    final String lowerQuery = query.toLowerCase();
-    QuerySnapshot snapshot = await _firestore
-        .collection(_tagsCollection)
-        .where('name_lowercase', isGreaterThanOrEqualTo: lowerQuery)
-        .where('name_lowercase', isLessThanOrEqualTo: lowerQuery + '\uf8ff')
-        .limit(10)
-        .get();
-    return snapshot.docs.map((doc) => MemoModelTag.fromJson(doc.data() as Map<String, dynamic>)..id = doc.id).toList();
-  }
-
-  Future<void> deleteTag(String tagId) async {
-    try {
-      await _firestore.collection(_tagsCollection).doc(tagId).delete();
-      _removeFromPersistedCache(tagId);
-      print("Tag '$tagId' deleted successfully.");
-    } catch (e) {
-      print("Error deleting tag '$tagId': $e");
-      rethrow;
-    }
-  }
-
-  Stream<MemoModelTag?> getTagStream(String tagId) {
-    try {
-      final DocumentReference docRef = _firestore.collection(_tagsCollection).doc(tagId);
-
-      return docRef
-          .snapshots()
-          .map((snapshot) {
-            if (snapshot.exists && snapshot.data() != null) {
-              return MemoModelTag.fromJson(snapshot.data()! as Map<String, dynamic>);
-            } else {
-              print("Tag with ID '$tagId' not found in Firestore stream.");
-              return null;
-            }
-          })
-          .handleError((error) {
-            print("Error in tag stream for '$tagId': $error");
-            return null;
-          });
-    } catch (e) {
-      print("Error getting tag stream for '$tagId': $e");
-      return Stream.value(null);
-    }
-  }
-
-  Stream<List<MemoModelTag>> getAllTagsStream() {
-    try {
-      final CollectionReference colRef = _firestore.collection(_tagsCollection);
-
-      return colRef
-          .snapshots()
-          .map((querySnapshot) {
-            return querySnapshot.docs.map((doc) {
-              return MemoModelTag.fromJson(doc.data()! as Map<String, dynamic>);
-            }).toList();
-          })
-          .handleError((error) {
-            print("Error in all tags stream: $error");
-            return [];
-          });
-    } catch (e) {
-      print("Error getting all tags stream: $e");
-      return Stream.value([]);
-    }
-  }
-
-  Future<MemoModelTag?> getTagOnce(String tagId) async {
-    try {
-      final DocumentSnapshot snapshot = await _firestore.collection(_tagsCollection).doc(tagId).get();
-      if (snapshot.exists && snapshot.data() != null) {
-        return MemoModelTag.fromJson(snapshot.data()! as Map<String, dynamic>);
-      } else {
-        print("Tag with ID '$tagId' not found when fetching once.");
-        return null;
-      }
-    } catch (e) {
-      print("Error fetching tag '$tagId' once: $e");
-      return null;
-    }
-  }
-
-  //
-  // // Original increment method (for backward compatibility)
-  // Future<void> incrementPostCountForTags(List<String> tagIds) async {
-  //   if (tagIds.isEmpty) return;
-  //
-  //   WriteBatch batch = _firestore.batch();
-  //   for (String tagId in tagIds) {
-  //     DocumentReference tagRef = _firestore.collection(_tagsCollection).doc(tagId);
-  //     batch.update(tagRef, {'postCount': FieldValue.increment(1)});
-  //   }
-  //   try {
-  //     await batch.commit();
-  //     print("Incremented postCount for tags: ${tagIds.join(', ')}");
-  //   } catch (e) {
-  //     print("Error incrementing postCount for tags: $e");
-  //     rethrow;
-  //   }
-  // }
 }

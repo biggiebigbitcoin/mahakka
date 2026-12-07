@@ -9,60 +9,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:isar_community/isar.dart';
 import 'package:mahakka/app_themes.dart';
 import 'package:mahakka/firebase_options.dart';
-import 'package:mahakka/provider/isar_provider.dart';
+import 'package:mahakka/memo/isar/memo_model_creator_db.dart';
+import 'package:mahakka/permission_helper.dart';
 import 'package:mahakka/route%20handling/auth_page.dart';
 import 'package:mahakka/theme_provider.dart';
 import 'package:mahakka/update_monitor.dart';
-import 'package:onesignal_flutter/onesignal_flutter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-// Add OneSignal provider
-final oneSignalProvider = Provider<OneSignalController>((ref) {
-  return OneSignalController();
-});
-
-class OneSignalController {
-  Future<void> initialize() async {
-    try {
-      OneSignal.Debug.setLogLevel(OSLogLevel.error);
-      OneSignal.Debug.setAlertLevel(OSLogLevel.none);
-      OneSignal.consentRequired(false);
-      OneSignal.initialize(dotenv.env['ONE_SIGNAL']!); // Replace with your app ID
-      OneSignal.LiveActivities.setupDefault();
-      OneSignal.Notifications.clearAll();
-      // // Remove this method to stop OneSignal Debugging
-      // OneSignal.Debug.setLogLevel(OSLogLevel.verbose);
-      //
-      // // Initialize OneSignal
-      // OneSignal.initialize(dotenv.env['ONE_SIGNAL']!); // Replace with your app ID
-      //
-      // // Request permission for iOS (optional for Android)
-      // OneSignal.Notifications.requestPermission(true);
-
-      // Handle notification clicks
-      // OneSignal.Notifications.addClickListener((event) {
-      //   // Handle notification click
-      //   print('Notification clicked: ${event.notification}');
-      //   // You can navigate to specific screens based on notification data
-      //   final additionalData = event.notification.additionalData;
-      //   if (additionalData != null) {
-      //     print('Additional data: $additionalData');
-      //     // Handle custom data from notification
-      //   }
-      // });
-      //
-      // // Handle notification received while app is in foreground
-      // OneSignal.Notifications.addForegroundWillDisplayListener((event) {
-      //   print('Notification received in foreground: ${event.notification}');
-      //   // You can prevent the notification from showing by using:
-      //   // event.preventDefault();
-      //   // event.notification.display(); to display it later
-      // });
-    } catch (e) {}
-  }
-}
+import '../memo/isar/cached_translation_db.dart';
+import '../memo/isar/isar_shared_preferences_model.dart';
+import '../memo/isar/memo_model_post_db.dart';
+import 'memo/isar/isar_shared_preferences.dart';
 
 // Sentry configuration provider
 final sentryConfigProvider = Provider<SentryConfig>((ref) {
@@ -81,12 +40,8 @@ class SentryConfig {
   SentryConfig({required this.dsn, required this.environment, required this.release});
 }
 
-final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
+final sharedPreferencesProvider = Provider<IsarSharedPreferences>((ref) {
   throw UnimplementedError('SharedPreferencesProvider was not initialized');
-});
-
-final sharedPreferencesInitializerProvider = FutureProvider<SharedPreferences>((ref) async {
-  return ref.read(sharedPreferencesProvider);
 });
 
 final languageCodeProvider = StateProvider<String>((ref) {
@@ -94,6 +49,7 @@ final languageCodeProvider = StateProvider<String>((ref) {
     final prefs = ref.read(sharedPreferencesProvider);
     return prefs.getString('user_language22') ?? SystemLanguage.getLanguageCode();
   } catch (e) {
+    Sentry.captureException(e);
     // Fallback to system language if SharedPreferences fails
     return SystemLanguage.getLanguageCode();
   }
@@ -168,7 +124,7 @@ void _enhanceSentryContext() async {
       // );
 
       // Set the complete contexts object
-      scope.setUser(SentryUser());
+      // scope.setUser(SentryUser());
       // scope.setContexts(key, value)
 
       // Also set as tags for easy filtering
@@ -177,14 +133,18 @@ void _enhanceSentryContext() async {
       scope.setTag('app.name', packageInfo.appName);
       scope.setTag('device.platform', Platform.operatingSystem);
 
-      print('Sentry context enhanced successfully');
+      Sentry.logger.debug('Sentry context enhanced successfully');
     });
   } catch (e, stackTrace) {
     // Report the context enhancement error to Sentry
     Sentry.captureException(e, stackTrace: stackTrace, hint: Hint.withMap({'context': 'sentry_context_enhancement'}));
-    print('Sentry context enhancement failed: $e');
+    Sentry.logger.error('Sentry context enhancement failed: $e');
   }
 }
+
+final isarProvider = Provider<Isar>((ref) {
+  throw UnimplementedError('Isar was not initialized');
+});
 
 void main() async {
   await dotenv.load(fileName: "telegram.env");
@@ -195,12 +155,34 @@ void main() async {
 
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
-  final sharedPreferences = await SharedPreferences.getInstance();
-  final container = ProviderContainer(overrides: [sharedPreferencesProvider.overrideWithValue(sharedPreferences)]);
+  PermissionHelper.initializeOneSignal();
 
-  // Initialize OneSignal
-  final oneSignalController = OneSignalController();
-  await oneSignalController.initialize();
+  // Open Isar directly
+  final dir = await getApplicationDocumentsDirectory();
+  final isar = await Isar.open(
+    [MemoModelCreatorDbSchema, MemoModelPostDbSchema, CachedTranslationDbSchema, IsarPreferenceSchema],
+    directory: dir.path,
+    name: 'mahakka_mka',
+    maxSizeMiB: 144,
+  );
+
+  await IsarSharedPreferences.initialize(isar: isar);
+  final isarPrefs = await IsarSharedPreferences.getInstance();
+
+  final finalContainer = ProviderContainer(
+    overrides: [
+      sharedPreferencesProvider.overrideWithValue(isarPrefs),
+      isarProvider.overrideWithValue(isar), // Provide the ready Isar instance
+    ],
+  );
+  // Get Isar instance first
+  // final isar = await containerInit.read(unifiedIsarProvider.future);
+  // // Initialize IsarSharedPreferences
+  // await IsarSharedPreferences.initialize(isar: isar);
+  // final isarPrefs = await IsarSharedPreferences.getInstance();
+  //
+  // // Override the provider with IsarSharedPreferences instance
+  // final container = ProviderContainer(overrides: [sharedPreferencesProvider.overrideWithValue(isarPrefs)]);
 
   // Get Sentry config
   final sentryConfig = SentryConfig(
@@ -214,59 +196,64 @@ void main() async {
     await SentryFlutter.init(
       (options) {
         // === SIMPLIFIED CORE CONFIGURATION ===
-        options.dsn = sentryConfig.dsn;
-        options.environment = sentryConfig.environment;
-        options.release = sentryConfig.release;
-
-        // === BASIC PERFORMANCE MONITORING ===
-        options.tracesSampleRate = 1.0;
-        options.enableAutoPerformanceTracing = true;
-
-        // === BASIC ERROR CONTEXT ===
-        options.sendDefaultPii = true;
-        options.attachStacktrace = true;
-        options.diagnosticLevel = SentryLevel.debug;
-
-        // === NATIVE CRASH HANDLING ===
-        options.enableNativeCrashHandling = true;
-        // options.enableOutOfMemoryTracking = true;
-        options.anrEnabled = true;
-        options.anrTimeoutInterval = Duration(milliseconds: 5000);
-
-        // === SESSION TRACKING ===
-        options.enableAutoSessionTracking = true;
-
-        // === BREADCRUMBS (ESSENTIAL ONLY) ===
-        options.enableAppLifecycleBreadcrumbs = true;
-        options.enableUserInteractionBreadcrumbs = true;
-
-        options.enableLogs = true;
-
-        // === REMOVED COMPLEX FEATURES CAUSING ERRORS ===
-        // options.attachScreenshot = false; // Remove for now
-        // options.attachViewHierarchy = false; // Remove for now
-        // options.enableTimeToFullDisplayTracing = false; // Remove for now
-        // options.replay.sessionSampleRate = 0.0; // Disable session replay
-        // options.profilesSampleRate = 0.0; // Disable profiling for now
-        // options.enableFramesTracking = true; // This should work now with SentryWidgetsFlutterBinding
-
-        // === SIMPLIFIED NETWORK SETTINGS ===
-        options.connectionTimeout = Duration(seconds: 10);
-        options.readTimeout = Duration(seconds: 10);
-
-        // === BASIC REPORTING ===
-        options.reportSilentFlutterErrors = true;
-        options.reportPackages = true;
+        createSentryConfig(options, sentryConfig);
       },
       appRunner: () {
         _enhanceSentryContext();
-        runApp(UncontrolledProviderScope(container: container, child: const MyApp()));
+        runApp(UncontrolledProviderScope(container: finalContainer, child: const MyApp()));
       },
     );
   } else {
     // Run without Sentry if DSN is not configured
-    runApp(UncontrolledProviderScope(container: container, child: const MyApp()));
+    runApp(UncontrolledProviderScope(container: finalContainer, child: const MyApp()));
   }
+}
+
+void createSentryConfig(SentryFlutterOptions options, SentryConfig sentryConfig) {
+  // === SIMPLIFIED CORE CONFIGURATION ===
+  options.dsn = sentryConfig.dsn;
+  options.environment = sentryConfig.environment;
+  options.release = sentryConfig.release;
+
+  // === BASIC PERFORMANCE MONITORING ===
+  options.tracesSampleRate = 1.0;
+  options.enableAutoPerformanceTracing = true;
+
+  // === BASIC ERROR CONTEXT ===
+  options.sendDefaultPii = true;
+  options.attachStacktrace = true;
+  options.diagnosticLevel = SentryLevel.warning;
+
+  // === NATIVE CRASH HANDLING ===
+  options.enableNativeCrashHandling = true;
+  // options.enableOutOfMemoryTracking = true;
+  options.anrEnabled = true;
+  options.anrTimeoutInterval = Duration(milliseconds: 5000);
+
+  // === SESSION TRACKING ===
+  options.enableAutoSessionTracking = true;
+
+  // === BREADCRUMBS (ESSENTIAL ONLY) ===
+  options.enableAppLifecycleBreadcrumbs = true;
+  options.enableUserInteractionBreadcrumbs = true;
+
+  options.enableLogs = false;
+
+  // === REMOVED COMPLEX FEATURES CAUSING ERRORS ===
+  // options.attachScreenshot = false; // Remove for now
+  // options.attachViewHierarchy = false; // Remove for now
+  // options.enableTimeToFullDisplayTracing = false; // Remove for now
+  // options.replay.sessionSampleRate = 0.0; // Disable session replay
+  // options.profilesSampleRate = 0.0; // Disable profiling for now
+  // options.enableFramesTracking = true; // This should work now with SentryWidgetsFlutterBinding
+
+  // === SIMPLIFIED NETWORK SETTINGS ===
+  options.connectionTimeout = Duration(seconds: 10);
+  options.readTimeout = Duration(seconds: 10);
+
+  // === BASIC REPORTING ===
+  options.reportSilentFlutterErrors = true;
+  options.reportPackages = true;
 }
 
 class MyApp extends ConsumerWidget {
@@ -279,44 +266,30 @@ class MyApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AsyncValue<ThemeState> themeState = ref.watch(themeNotifierProvider);
-    final AsyncValue<Isar> isar = ref.watch(unifiedIsarProvider);
 
-    return isar.when(
-      data: (isar) => themeState.when(
-        data: (loadedThemeState) {
-          return MaterialApp(
-            navigatorObservers: [SentryNavigatorObserver()],
-            scaffoldMessengerKey: scaffoldMessengerKey,
-            debugShowCheckedModeBanner: false,
-            title: 'mahakka.com',
-            theme: loadedThemeState.currentTheme,
-            home: Stack(children: [const AuthPage(), const UpdateMonitor()]),
-          );
-        },
-        loading: () {
-          return MaterialApp(
-            debugShowCheckedModeBanner: false,
-            home: Scaffold(body: Center(child: CircularProgressIndicator())),
-          );
-        },
-        error: (error, stackTrace) {
-          print("Error loading theme in MyApp: $error");
-          return MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: darkTheme,
-            home: Scaffold(body: Center(child: Text("Error loading application theme."))),
-          );
-        },
-      ),
-      loading: () => MaterialApp(
-        debugShowCheckedModeBanner: false,
-        home: Scaffold(body: Center(child: CircularProgressIndicator())),
-      ),
-      error: (error, stackTrace) {
-        print("Error initializing database: $error");
+    return themeState.when(
+      data: (loadedThemeState) {
+        return MaterialApp(
+          navigatorObservers: [SentryNavigatorObserver()],
+          scaffoldMessengerKey: scaffoldMessengerKey,
+          debugShowCheckedModeBanner: false,
+          title: 'mahakka.com',
+          theme: loadedThemeState.currentTheme,
+          home: Stack(children: [const AuthPage(), const UpdateMonitor()]),
+        );
+      },
+      loading: () {
         return MaterialApp(
           debugShowCheckedModeBanner: false,
-          home: Scaffold(body: Center(child: Text("Error initializing database"))),
+          home: Scaffold(body: Center(child: CircularProgressIndicator())),
+        );
+      },
+      error: (error, stackTrace) {
+        print("Error loading theme in MyApp: $error");
+        return MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: darkTheme,
+          home: Scaffold(body: Center(child: Text("Error loading application theme."))),
         );
       },
     );

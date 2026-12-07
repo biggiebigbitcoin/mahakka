@@ -30,7 +30,7 @@ val flutterMinSdkVersion = 27
 val flutterTargetSdkVersion = 36
 val flutterNdkVersion = "27.0.12077973"
 val flutterVersionCode = 19842111
-val flutterVersionName = "4.3.56-BCH"
+val flutterVersionName = "4.5.27-BCH"
 
 android {
     namespace = "com.mahakka"
@@ -93,6 +93,18 @@ android {
         targetSdk = flutterTargetSdkVersion
         versionCode = flutterVersionCode
         versionName = flutterVersionName
+        // ADD THIS LINE for language support
+        resourceConfigurations.addAll(listOf(
+            "en",           // English
+            "es",           // Spanish
+            "de",           // German
+            "fr",           // French
+            "it",           // Italian
+            "ja",           // Japanese
+            "ru",           // Russian
+            "zh",           // Chinese (will include zh-CN, zh-TW, etc.)
+            "tl",           // Tagalog, Filipino
+        ))
     }
 
     buildTypes {

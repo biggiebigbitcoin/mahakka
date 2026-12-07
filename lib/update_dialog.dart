@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mahakka/screens/icon_action_button.dart';
 import 'package:mahakka/theme_provider.dart';
 import 'package:mahakka/update_service.dart';
 import 'package:path_provider/path_provider.dart';
@@ -27,7 +28,7 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
   String _verificationResult = '';
 
   // Private properties for all strings initialized with original text
-  String _updateTitle = 'Update Available';
+  String _updateTitle = '⭐⭐⭐ Update ⭐⭐⭐';
   String _updateMessage = 'A new version is available. Would you like to update now?';
   String _laterText = 'Later';
   String _updateNowText = 'Update Now';
@@ -45,6 +46,7 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
   String _latestVersionText = 'Latest version';
   String _noChecksumText = 'No automated checksum available';
   String _noApkFoundText = 'No downloaded APK found';
+  String _foundApk = 'Found downloaded APK. Ready to install.';
   String _installNowText = 'Install Now';
   String _tryManualCheckText = 'Try Manual Check';
 
@@ -70,7 +72,8 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
     if (apkFiles.isNotEmpty) {
       final latestApk = File(apkFiles.last.path);
       setState(() {
-        _verificationResult = 'Found downloaded APK. Ready to install.';
+        _hasError = false;
+        _verificationResult = _foundApk;
       });
 
       // Auto-proceed to installation after a brief delay
@@ -78,7 +81,7 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
       _proceedWithInstallation();
     } else {
       setState(() {
-        _verificationResult = 'No downloaded APK found. Please download again.';
+        _verificationResult = _noApkFoundText;
         _hasError = true;
       });
     }
@@ -101,21 +104,18 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
 
     var isErrorState = _verificationResult.contains('failed') || _hasError;
     return AlertDialog(
-      backgroundColor: theme.dialogBackgroundColor,
+      insetPadding: EdgeInsets.symmetric(horizontal: 21),
+      backgroundColor: theme.dialogTheme.backgroundColor,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       title: Row(
-        children: [
-          Icon(Icons.system_update_rounded, color: theme.colorScheme.primary),
-          SizedBox(width: 12),
-          Text(_updateTitle, style: theme.textTheme.titleLarge),
-        ],
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [Text(_updateTitle, style: theme.textTheme.titleLarge)],
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!_isDownloading && !_isVerifying && !_showManualCheck)
-            // if (!_isDownloading && !_isVerifying)
             Text(
               '$_updateMessage\n\n$_currentVersionText: ${updateInfo.currentVersion}\n$_latestVersionText: ${updateInfo.latestVersion}',
               style: theme.textTheme.bodyMedium,
@@ -125,13 +125,13 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
             Column(
               children: [
                 Text(_downloadingText, style: theme.textTheme.bodyMedium),
-                SizedBox(height: 16),
+                SizedBox(height: 15),
                 LinearProgressIndicator(
                   value: _downloadProgress,
                   backgroundColor: theme.colorScheme.surfaceVariant,
                   color: theme.colorScheme.primary,
                 ),
-                SizedBox(height: 8),
+                SizedBox(height: 9),
                 Text('${(_downloadProgress * 100).toStringAsFixed(1)}%', style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
               ],
             ),
@@ -140,7 +140,7 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
             Column(
               children: [
                 Text(_verifyingText, style: theme.textTheme.bodyMedium),
-                SizedBox(height: 16),
+                SizedBox(height: 15),
                 CircularProgressIndicator(color: theme.colorScheme.primary),
               ],
             ),
@@ -158,7 +158,7 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
               child: Row(
                 children: [
                   Icon(isErrorState ? Icons.error_outline : Icons.check_circle, color: isErrorState ? Colors.red : Colors.green),
-                  SizedBox(width: 8),
+                  SizedBox(width: 9),
                   Expanded(
                     child: Text(_verificationResult, style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurface)),
                   ),
@@ -179,9 +179,9 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
                   decoration: InputDecoration(
                     hintText: 'a1b2c3d4e5f6...',
                     border: OutlineInputBorder(),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                   ),
-                  style: TextStyle(fontFamily: 'Monospace'),
+                  style: theme.textTheme.bodyMedium,
                   maxLines: 2,
                 ),
                 SizedBox(height: 12),
@@ -189,7 +189,7 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
                   children: [
                     Expanded(
                       child: ElevatedButton(
-                        onPressed: _performManualVerification,
+                        onPressed: () => _performManualVerification(_verificationResult),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: theme.colorScheme.primary,
                           foregroundColor: theme.colorScheme.onPrimary,
@@ -252,17 +252,28 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
           ),
 
         if (_verificationResult.contains('failed') && !_showManualCheck)
-          // if (true)
-          ElevatedButton(
-            onPressed: () {
-              setState(() {
-                _showManualCheck = true;
-                _verificationResult = '';
-              });
-            },
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.orange, foregroundColor: Colors.white),
-            child: Text(_tryManualCheckText),
+          Container(
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(12)),
+            clipBehavior: Clip.antiAlias,
+            child: Row(
+              children: [
+                IconAction(text: "cancel", onTap: _cleanUpAndClose, type: IAB.cancel, icon: Icons.cancel_outlined),
+                SizedBox(width: 1),
+                IconAction(text: "retry", onTap: _cleanUpAndRetry, type: IAB.alternative, icon: Icons.repeat_outlined),
+              ],
+            ),
           ),
+        // if (true)
+        // ElevatedButton(
+        //   onPressed: () {
+        //     setState(() {
+        //       _showManualCheck = true;
+        //       _verificationResult = '';
+        //     });
+        //   },
+        //   style: ElevatedButton.styleFrom(backgroundColor: Colors.orange, foregroundColor: Colors.white),
+        //   child: Text(_tryManualCheckText),
+        // ),
       ],
     );
   }
@@ -288,10 +299,13 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
     _noApkFoundText = ref.watch(autoTranslationTextProvider(_noApkFoundText)).value ?? _noApkFoundText;
     _installNowText = ref.watch(autoTranslationTextProvider(_installNowText)).value ?? _installNowText;
     _tryManualCheckText = ref.watch(autoTranslationTextProvider(_tryManualCheckText)).value ?? _tryManualCheckText;
+    _foundApk = ref.watch(autoTranslationTextProvider(_foundApk)).value ?? _foundApk;
   }
 
   void _startUpdate() async {
     setState(() {
+      _showManualCheck = false;
+      _isVerifying = false;
       _isDownloading = true;
       _downloadProgress = 0.0;
       _verificationResult = '';
@@ -339,10 +353,11 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
     );
   }
 
-  void _performManualVerification() async {
+  void _performManualVerification(String errorMessage) async {
     if (_sha256Controller.text.isEmpty) return;
 
     setState(() {
+      _hasError = false;
       _isVerifying = true;
       _verificationResult = '';
       _showManualCheck = false;
@@ -356,7 +371,7 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
 
     if (apkFiles.isNotEmpty) {
       final latestApk = File(apkFiles.last.path);
-      final isValid = updateService.verifyManualSha256(latestApk, _sha256Controller.text);
+      final isValid = updateService.verifyManualSha256(latestApk, _sha256Controller.text, errorMessage);
 
       setState(() {
         _isVerifying = false;
@@ -388,5 +403,21 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
         });
       }
     }
+  }
+
+  void _cleanUpAndClose() {
+    ref.read(updateServiceProvider).forceCleanupDownloads();
+    Navigator.pop(context);
+  }
+
+  void _cleanUpAndRetry() async {
+    setState(() {
+      _hasError = false;
+      _verificationResult = '';
+      _isDownloading = false;
+      _isVerifying = false;
+    });
+    await ref.read(updateServiceProvider).forceCleanupDownloads();
+    _startUpdate();
   }
 }
