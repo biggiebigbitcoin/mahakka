@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:bip39_mnemonic/bip39_mnemonic.dart';
-import 'package:clipboard/clipboard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -101,7 +100,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with WidgetsBindingOb
           if (mounted) {
             setState(() {
               _mnemonicController.text = mnemonic.sentence;
-              FlutterClipboard.clear();
+              Clipboard.setData(const ClipboardData(text: ''));
             });
           }
         }

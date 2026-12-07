@@ -8,6 +8,7 @@
 
 #include <flutter_secure_storage_linux/flutter_secure_storage_linux_plugin.h>
 #include <isar_community_flutter_libs/isar_flutter_libs_plugin.h>
+#include <location/location_plugin.h>
 #include <open_file_linux/open_file_linux_plugin.h>
 #include <phone_info/phone_info_plugin.h>
 #include <sentry_flutter/sentry_flutter_plugin.h>
@@ -20,6 +21,9 @@ void fl_register_plugins(FlPluginRegistry* registry) {
   g_autoptr(FlPluginRegistrar) isar_community_flutter_libs_registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "IsarFlutterLibsPlugin");
   isar_flutter_libs_plugin_register_with_registrar(isar_community_flutter_libs_registrar);
+  g_autoptr(FlPluginRegistrar) location_registrar =
+      fl_plugin_registry_get_registrar_for_plugin(registry, "LocationPlugin");
+  location_plugin_register_with_registrar(location_registrar);
   g_autoptr(FlPluginRegistrar) open_file_linux_registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "OpenFileLinuxPlugin");
   open_file_linux_plugin_register_with_registrar(open_file_linux_registrar);

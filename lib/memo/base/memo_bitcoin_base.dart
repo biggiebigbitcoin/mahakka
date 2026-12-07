@@ -106,7 +106,7 @@ class MemoBitcoinBase {
 
   static List<ElectrumUtxo> removeSlpUtxos(List<ElectrumUtxo> utxos) {
     for (ElectrumUtxo utxo in utxos.clone()) {
-      if (utxo.value.toSignedInt32 == 546) {
+      if (utxo.value.toSigned == 546) {
         utxos.remove(utxo);
       }
     }

@@ -1,4 +1,4 @@
-import 'package:clipboard/clipboard.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:mahakka/providers/navigation_providers.dart';
@@ -36,8 +36,9 @@ class ClipboardNotifier extends StateNotifier<ClipboardState> {
     try {
       state = state.copyWith(isChecking: true);
 
-      if (await FlutterClipboard.hasData()) {
-        final urlFromClipboard = await FlutterClipboard.paste();
+      final clipboardData = await Clipboard.getData(Clipboard.kTextPlain);
+      if (clipboardData?.text != null) {
+        final urlFromClipboard = clipboardData!.text!;
 
         if (urlFromClipboard == state.lastClipboardContent) {
           state = state.copyWith(isChecking: false);
@@ -50,12 +51,11 @@ class ClipboardNotifier extends StateNotifier<ClipboardState> {
         final hasValidData = ref.read(urlInputVerificationProvider).hasValidInput;
 
         if (hasValidData) {
-          FlutterClipboard.clear();
+          await Clipboard.setData(const ClipboardData(text: ''));
         }
 
         state = state.copyWith(lastClipboardContent: urlFromClipboard, hasValidClipboardData: hasValidData);
-      }
-    } catch (e) {
+      }    } catch (e) {
       print('Error checking clipboard: $e');
       state = state.copyWith(hasValidClipboardData: false);
     } finally {

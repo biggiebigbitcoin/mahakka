@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:bitcoin_base/bitcoin_base.dart';
-import 'package:clipboard/clipboard.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mahakka/memo/base/memo_bitcoin_base.dart';
 import 'package:mahakka/provider/profile_balance_provider.dart';
@@ -101,16 +101,13 @@ class _QrCodeDialogState extends ConsumerState<QrCodeDialog> {
       if (mounted) ref.read(snackbarServiceProvider).showTranslatedSnackBar(type: SnackbarType.info, "Nothing to copy.");
       return;
     }
-    await FlutterClipboard.copyWithCallback(
-      text: text,
-      onSuccess: () {
-        if (mounted) ref.read(snackbarServiceProvider).showTranslatedSnackBar(type: SnackbarType.success, successMessage);
-      },
-      onError: (error) {
-        _logError("Copy to clipboard failed", error);
-        if (mounted) ref.read(snackbarServiceProvider).showTranslatedSnackBar(type: SnackbarType.error, 'Copy failed. See logs for details.');
-      },
-    );
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted) ref.read(snackbarServiceProvider).showTranslatedSnackBar(type: SnackbarType.success, successMessage);
+    } catch (error) {
+      _logError("Copy to clipboard failed", error);
+      if (mounted) ref.read(snackbarServiceProvider).showTranslatedSnackBar(type: SnackbarType.error, 'Copy failed. See logs for details.');
+    }
   }
 
   Future<void> _shareAddress(String address) async {

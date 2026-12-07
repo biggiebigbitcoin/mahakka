@@ -166,11 +166,11 @@ class _PinClaimScreenState extends ConsumerState<IpfsPinClaimScreen> {
 
   Future<void> _pickFile() async {
     try {
-      FilePickerResult? result = await FilePicker.platform.pickFiles();
+      List result = await FilePicker.pickFiles();
 
-      if (result != null) {
+      if (result.isNotEmpty) {
         setState(() {
-          _selectedFile = File(result.files.single.path!);
+          _selectedFile = File(result.single.path!);
           _pinClaimPrice = null;
           _resetState();
         });
