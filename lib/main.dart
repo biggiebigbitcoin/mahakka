@@ -238,8 +238,6 @@ void createSentryConfig(SentryFlutterOptions options, SentryConfig sentryConfig)
   options.enableAppLifecycleBreadcrumbs = true;
   options.enableUserInteractionBreadcrumbs = true;
 
-  options.enableLogs = false;
-
   // === REMOVED COMPLEX FEATURES CAUSING ERRORS ===
   // options.attachScreenshot = false; // Remove for now
   // options.attachViewHierarchy = false; // Remove for now
